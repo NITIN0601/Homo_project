@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import type { UserProfile, VisitSummaryRecord } from "@core/types";
 import { MEDICINE_CATALOGUE } from "@app/store";
 import { useTenant } from "@core/tenancy";
-import { HOSPITAL } from "../../../core/config";
+import { HOSPITAL, USE_MOCK_DATA } from "../../../core/config";
 import { formatINR, formatDateShort } from "../../../shared/utils/format";
 import { Modal, Select, Textarea, Button, Input } from "../../../shared/ui";
 import { auditService } from "../../../core/observability";
@@ -33,6 +33,7 @@ export const PrescribeRemedyModal: React.FC<PrescribeRemedyModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!USE_MOCK_DATA) return;
     const medObj = MEDICINE_CATALOGUE.find((m) => m.id === selectedMedicineId);
     if (!medObj) return;
 
@@ -103,6 +104,7 @@ export const PrescribeRemedyModal: React.FC<PrescribeRemedyModalProps> = ({
             form="prescribe-remedy-form"
             variant="primary"
             size="sm"
+            disabled={!USE_MOCK_DATA}
           >
             Assign Prescription
           </Button>
@@ -110,6 +112,11 @@ export const PrescribeRemedyModal: React.FC<PrescribeRemedyModalProps> = ({
       }
     >
       <form id="prescribe-remedy-form" onSubmit={handleSubmit} className="space-y-4 text-xs">
+        {!USE_MOCK_DATA && (
+          <div role="alert" className="bg-amber-50 text-amber-900 p-3 rounded-xl">
+            Prescription creation is unavailable until patient and hospital access is configured.
+          </div>
+        )}
         {success && (
           <div className="bg-emerald-100 text-emerald-800 p-3 rounded-xl font-bold text-center">
             ✓ Remedy Prescribed &amp; Assigned to Patient!

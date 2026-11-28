@@ -8,7 +8,7 @@
  *   • Clinical Entity Parsing for Doctor Consultation Approval
  */
 
-import { BACKEND, VOICE_STUDIO, HOSPITAL, DOCTOR } from "../../../core/config";
+import { BACKEND, VOICE_STUDIO, HOSPITAL, DOCTOR, USE_MOCK_DATA } from "../../../core/config";
 import { formatDateShort, formatDateISO } from "../../../shared/utils/format";
 import type { PrescribedRemedyItem, VisitSummaryRecord, HomeopathicCaseRecord, UserProfile } from "@core/types";
 import { modelProviderManager, type LLMGenerationResult } from "./modelProviders";
@@ -82,6 +82,9 @@ export async function transcribeAudioFile(
   preferredLanguage: string = "auto",
   patientName?: string
 ): Promise<VoiceStudioTranscriptionResult> {
+  if (!USE_MOCK_DATA) {
+    throw new Error("Voice Studio is unavailable in real-data mode until secure transcription and retention are supported.");
+  }
   const startTime = performance.now();
   const isExplicit = preferredLanguage && preferredLanguage !== "auto";
 

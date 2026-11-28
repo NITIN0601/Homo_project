@@ -16,7 +16,7 @@ export const CalendarHeaderBanner: React.FC<CalendarHeaderBannerProps> = ({
           <span>🏖️</span> Doctor Schedule, Out-of-Office &amp; Availability Manager
         </h2>
         <p className="text-xs text-rose-200 mt-0.5">
-          Synchronizes instantly with patient booking portal · Block full days, multi-day ranges, or specific time windows
+          Updates server booking availability · Block full days, multi-day ranges, or specific time windows
         </p>
       </div>
 

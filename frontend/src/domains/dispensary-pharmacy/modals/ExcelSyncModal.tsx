@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect } from "react";
-import { createPortal } from "react-dom";
+import React, { useState, useRef } from "react";
+import { Modal } from "../../../shared/ui/Modal";
+import { Button } from "../../../shared/ui/Button";
 import * as XLSX from "xlsx";
 import type { InventoryItem } from "@core/types";
 import { HOSPITAL, INVENTORY as INV_CONFIG } from "../../../core/config";
@@ -24,11 +25,6 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   if (!isOpen) return null;
 
@@ -191,49 +187,25 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
 
   if (!isOpen) return null;
 
-  const modalContent = (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="excel-sync-modal-title"
-      className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden animate-fadeIn"
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Dispensary Pharmacy Excel Sync"
+      subtitle="Two-way dynamic spreadsheet integration · Export current stock or import supply spreadsheets"
+      size="lg"
+      footer={
+        <>
+          <Button type="button" variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
+          {parsedPreview && (
+            <Button type="button" variant="primary" size="sm" onClick={handleCommitSync}>
+              Confirm &amp; Sync {parsedPreview.length} Items into Inventory
+            </Button>
+          )}
+        </>
+      }
     >
-      <div
-        className="fixed inset-0 bg-stone-900/65 backdrop-blur-sm transition-opacity"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      <div className="min-h-full min-h-[100dvh] w-full flex flex-col justify-center items-center pt-16 sm:pt-20 pb-16 sm:pb-8 px-3 sm:px-4 md:px-6 pointer-events-none">
-        <div
-          className="relative z-10 bg-white rounded-2xl sm:rounded-3xl max-w-3xl w-full card-shadow border border-stone-100 overflow-hidden flex flex-col my-auto max-h-[calc(100dvh-5rem)] sm:max-h-[calc(100dvh-6.5rem)] shadow-2xl pointer-events-auto animate-fadeInUp"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Header */}
-          <div className="px-6 py-4.5 bg-gradient-to-r from-emerald-950 to-stone-900 text-white flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-3">
-              <span className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-xl shadow-inner">
-                📊
-              </span>
-              <div>
-                <h3 id="excel-sync-modal-title" className="font-extrabold text-base tracking-tight">
-                  Dispensary Pharmacy Excel Sync
-                </h3>
-                <p className="text-xs text-emerald-300">
-                  Two-way dynamic spreadsheet integration · Export current stock or import supply spreadsheets
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={onClose}
-              className="text-stone-400 hover:text-white text-lg font-mono px-2 py-1 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
-              aria-label="Close modal"
-            >
-              ✕
-            </button>
-          </div>
-
-          {/* Content */}
-          <div className="p-6 overflow-y-auto overflow-x-hidden space-y-5 text-xs flex-1 min-h-0 custom-scrollbar overscroll-contain">
+          <div className="space-y-5 text-xs">
           {/* Alerts */}
           {errorMsg && (
             <div className="bg-rose-50 border border-rose-300 text-rose-950 p-3 rounded-2xl flex items-center justify-between gap-2 animate-fadeIn font-semibold">
@@ -394,36 +366,8 @@ export const ExcelSyncModal: React.FC<ExcelSyncModalProps> = ({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-4 bg-stone-50 border-t border-stone-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-white border border-stone-300 text-stone-700 font-bold hover:bg-stone-100 cursor-pointer"
-          >
-            Cancel
-          </button>
-
-          {parsedPreview && (
-            <button
-              type="button"
-              onClick={handleCommitSync}
-              className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-stone-950 font-black text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
-            >
-              <span>✓</span> Confirm &amp; Sync {parsedPreview.length} Items into Inventory
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  </div>
+    </Modal>
   );
-
-  if (mounted && typeof document !== "undefined" && document.body) {
-    return createPortal(modalContent, document.body);
-  }
-
-  return modalContent;
 };
 
 export default ExcelSyncModal;

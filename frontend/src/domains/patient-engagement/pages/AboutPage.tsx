@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { useApp } from "@app/store";
+import { useAuth, useNavigation, useScheduling } from "@app/store";
 import { useHospital } from "@core/tenancy";
 import {
   CLINICAL_SPECIALISATIONS,
@@ -10,9 +10,10 @@ import {
 import { api } from "@app/api/apiServiceFacade";
 
 const AboutPage: React.FC = () => {
-  const { navigateTo, state, sessionHours } = useApp();
+  const { authUser } = useAuth();
+  const { navigateTo } = useNavigation();
+  const { sessionHours } = useScheduling();
   const hospital = useHospital();
-  const { authUser } = state;
 
   useEffect(() => {
     const handleHashScroll = () => {

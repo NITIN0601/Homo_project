@@ -9,7 +9,7 @@
  */
 
 import type { HomeopathicCaseRecord, UserProfile } from "@core/types";
-import { HOSPITAL, STORAGE_KEYS } from "../../../core/config";
+import { HOSPITAL, STORAGE_KEYS, USE_MOCK_DATA } from "../../../core/config";
 import { extractHomeopathicCaseRecord } from "./voiceStudio";
 import { formatDateISO } from "../../../shared/utils/format";
 
@@ -141,6 +141,9 @@ export abstract class BaseModelProvider implements LLMProviderConfig {
     patient?: UserProfile | null,
     customEndpoint?: string
   ): Promise<LLMGenerationResult> {
+    if (!USE_MOCK_DATA) {
+      throw new Error("Browser-based clinical AI is unavailable in real-data mode.");
+    }
     const startTime = performance.now();
 
     try {
@@ -1038,6 +1041,9 @@ class ModelProviderManager {
     originalLanguage: string = "Telugu",
     patient?: UserProfile | null
   ): Promise<LLMGenerationResult> {
+    if (!USE_MOCK_DATA) {
+      throw new Error("Browser-based clinical AI is unavailable in real-data mode.");
+    }
     const provider = this.getProvider();
     const model = this.getActiveModelId();
     const apiKey = this.getApiKey(this.activeProviderId);

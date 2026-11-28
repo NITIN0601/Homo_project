@@ -1,9 +1,9 @@
 import React from "react";
-import { useApp } from "@app/store";
+import { useNavigation } from "@app/store";
 import { useHospital } from "@core/tenancy";
 
 export const PrivacyPolicyPage: React.FC = () => {
-  const { navigateTo } = useApp();
+  const { navigateTo } = useNavigation();
   const hospital = useHospital();
 
   const customPolicy = hospital.legal?.privacyPolicyText;

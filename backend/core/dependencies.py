@@ -2,45 +2,30 @@
 Shared FastAPI Dependencies and Rate Limiting Infrastructure.
 """
 
-from collections.abc import Callable
-
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
-try:
-    from slowapi import Limiter
-    from slowapi.errors import RateLimitExceeded
-    from slowapi.util import get_remote_address
+from core.config import settings
 
-    limiter = Limiter(key_func=get_remote_address)
 
-    def rate_limit_handler(request: Request, exc: RateLimitExceeded):
-        return JSONResponse(
-            status_code=429,
-            content={
-                "detail": "Rate limit exceeded. Please wait and try again.",
-                "retry_after": str(exc.limit),
-            },
-        )
-except ImportError:
-    # Graceful fallback when slowapi is not installed
-    class DummyLimiter:
-        def limit(self, *args, **kwargs) -> Callable:
-            def decorator(func):
-                return func
+def _client_address(request: Request) -> str:
+    return request.headers.get("x-real-ip") or get_remote_address(request)
 
-            return decorator
 
-    limiter = DummyLimiter()  # type: ignore
+limiter = Limiter(key_func=_client_address, storage_uri=settings.RATE_LIMIT_STORAGE_URI)
 
-    class RateLimitExceeded(Exception):  # type: ignore
-        pass
 
-    def rate_limit_handler(request: Request, exc: Exception):
-        return JSONResponse(
-            status_code=429,
-            content={"detail": "Rate limit exceeded."},
-        )
+def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": "Rate limit exceeded. Please wait and try again.",
+            "retry_after": str(exc.limit),
+        },
+    )
 
 
 __all__ = ["limiter", "rate_limit_handler", "RateLimitExceeded"]

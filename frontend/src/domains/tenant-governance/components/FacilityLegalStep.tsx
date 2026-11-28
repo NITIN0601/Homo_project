@@ -30,14 +30,14 @@ export const FacilityLegalStep: React.FC<StepProps> = ({ form, updateField }) =>
           type="button"
           onClick={handleGenerateTemplates}
           className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[10px] font-bold transition-colors cursor-pointer"
-          title="Auto-fill compliant legal policies tailored to this facility"
+          title="Fill editable starter policy templates for review"
         >
-          <span>✨</span> Auto-Generate Compliant Templates
+          <span>✨</span> Generate Starter Templates
         </button>
       </div>
 
       <p className="text-xs text-stone-600 leading-relaxed">
-        Policies are 100% facility-specific and dynamically displayed on the patient portal, booking agreements, and footer links. Zero hardcoded text.
+        Provide your facility's policies for guest booking. Starter templates must be reviewed and adapted by your legal adviser before use.
       </p>
 
       {/* Emergency Notice */}

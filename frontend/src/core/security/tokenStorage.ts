@@ -40,15 +40,10 @@ export const tokenStorage = {
         }
       } catch {}
     }
-    // Clear legacy localStorage token to prevent XSS leakage
+    // Clear legacy localStorage token rather than persisting new tokens there.
     if (typeof localStorage !== "undefined") {
       try {
-        if (!token) {
-          localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
-        } else {
-          // Keep synchronized for legacy tests while prioritizing in-memory
-          localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, token);
-        }
+        localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
       } catch {}
     }
   },

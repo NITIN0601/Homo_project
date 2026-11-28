@@ -11,6 +11,7 @@ interface CalendarMonthGridProps {
   onInspectDateEntry?: (entry: BlockedDateEntry) => void;
   title?: string;
   subtitle?: string;
+  doctorId?: string;
 }
 
 export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
@@ -20,8 +21,9 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
   onSelectDate,
   onSelectRange,
   onInspectDateEntry,
-  title = "Patient Portal Calendar Preview",
-  subtitle = "Displays dates exactly as patient sees them on booking screen",
+  title = "Calendar Blocks Preview",
+  subtitle = "Blocks for the selected doctor, including facility-wide closures",
+  doctorId,
 }) => {
   return (
     <div className="bg-white rounded-3xl card-shadow border border-stone-100 p-5 space-y-3">
@@ -37,6 +39,7 @@ export const CalendarMonthGrid: React.FC<CalendarMonthGridProps> = ({
       <div className="border border-stone-200 rounded-2xl overflow-hidden p-2 bg-stone-50/50">
         <CalendarPicker
           adminMode
+          doctorId={doctorId}
           selectedDate={selectedDate}
           startDate={startDate}
           endDate={endDate}

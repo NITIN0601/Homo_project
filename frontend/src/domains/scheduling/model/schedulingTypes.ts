@@ -13,6 +13,8 @@ export interface SchedulingFilters {
 }
 
 export interface BlockedDateEntry {
+  hospitalId?: string;
+  doctorId?: string;
   id: string;
   date: string;
   reason: string;

@@ -1,11 +1,11 @@
 import React from "react";
-import { useApp } from "@app/store";
+import { useAuth, useCart } from "@app/store";
 import { formatINR } from "../../../shared/utils/format";
 import { Modal, Button } from "../../../shared/ui";
 
 export const OrdersModal: React.FC = () => {
-  const { state, toggleOrdersModal, openTrackingModal } = useApp();
-  const { ordersModalOpen, orders, authUser } = state;
+  const { authUser } = useAuth();
+  const { ordersModalOpen, orders, toggleOrdersModal, openTrackingModal } = useCart();
 
   // Filter orders for logged-in user if patient, or show all for admin/guest demo
   const userOrders = authUser

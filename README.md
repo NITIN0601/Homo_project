@@ -8,7 +8,20 @@
 [![Tests](https://img.shields.io/badge/Tests-280%20Passed%20(132%20BE%20%2B%20148%20FE)-brightgreen?logo=vitest)](https://vitest.dev/)
 [![License](https://img.shields.io/badge/License-MIT-purple)]()
 
-An enterprise multi-hospital, multi-tenant Electronic Health Records (EHR) and clinical operating platform. Maintained by [NITIN0601](https://github.com/NITIN0601) under the [Homo_project](https://github.com/NITIN0601/Homo_project) repository. Built on a decoupled microservice architecture to support independent horizontal and vertical scaling across frontend, backend, database, and API gateway services. The platform natively supports multiple concurrent hospital organizations, featuring **Agastya Classical Homeopathy** as a production-grade reference onboarded tenant alongside base templates and network medical centers.
+An in-development multi-hospital Electronic Health Records (EHR) and clinical platform. Maintained by [NITIN0601](https://github.com/NITIN0601) under the [Homo_project](https://github.com/NITIN0601/Homo_project) repository.
+
+> [!WARNING]
+> **Not production-ready. Do not use real patient data.** Tenant isolation, clinical authorization, role-specific staff access, verified identity, and reliable persistence are incomplete. Several real-data actions are deliberately disabled. See the production limitations below; feature descriptions describe intended or demo behavior, not verified production capabilities.
+
+### Free Vercel demo (synthetic data only)
+
+The repository can be imported from GitHub into Vercel with the repository root as the project root. Create one Vercel project per partner from the same GitHub repository and set the project-specific `VITE_TENANT_ID`; for the current demo, use a built-in synthetic tenant (`default`, `agastya`, or `apollo`). [`vercel.json`](vercel.json) builds the static frontend in explicit demo mode and rewrites deep links to the SPA entry point. The demo uses browser-side synthetic data and a reserved `.invalid` API URL; it does not deploy the FastAPI backend or PostgreSQL.
+
+The free Vercel URL is suitable for evaluation only. Do not enter real patient information, credentials, or payment details. GitHub hosts the source and can trigger Vercel builds; it is not the application backend or database. Real-data hosting, tenant-isolated storage, subscription billing, partner-instance provisioning, and backups require separate production infrastructure and validation.
+
+Backend deployment settings are supplied via the environment (see `.env.example`); production must explicitly configure its bootstrap admin allowlist, watermark secret, HTTPS CORS origins, and shared Redis rate-limit storage. Hospital and doctor settings are intended to come from the tenant registry, but migration from local JSON to PostgreSQL is not complete.
+
+The FastAPI backend records request metadata and incident references in local audit and crash logs. Frontend API request IDs can be correlated with backend audit trace IDs; this is not yet a centralized or production-grade logging system. Existing logs and copied diagnostics may contain sensitive information, so do not share them without an approved review and redaction process.
 
 > [!TIP]
 > **Client Onboarding & Human Evaluation**: See **[EVALUATION_GUIDE.md](EVALUATION_GUIDE.md)** for a rapid step-by-step walkthrough to run the platform on a client laptop, evaluate the multi-tenant architecture, switch between the vanilla template and Agastya clinic branding, and test the Super Admin, Admin, and Customer portals with live sync.
@@ -70,8 +83,8 @@ An enterprise multi-hospital, multi-tenant Electronic Health Records (EHR) and c
 
 2. **Backend API Service (`backend/`)**:
    - High-throughput asynchronous REST API built with FastAPI and **Python 3.14**.
-   - Modular domains: scheduling, multi-doctor roster, repertory AI analysis, billing/UTR reconciliation, and HIPAA-compliant audit tracing.
-   - **Horizontal Scaling**: Stateless ASGI uvicorn workers scaled behind an API gateway or Kubernetes deployment with zero shared in-memory state.
+   - Modular domains: scheduling, multi-doctor roster, repertory AI analysis, billing/UTR reconciliation, and audit tracing.
+   - The JSON storage and process-local state are not suitable for production or safe multi-worker operation.
 
 3. **Database Service (`db/`)**:
    - Production PostgreSQL 15+ schema with GIN indexes on repertory JSONB analysis and atomic database constraints preventing appointment double-booking.
@@ -88,14 +101,18 @@ An enterprise multi-hospital, multi-tenant Electronic Health Records (EHR) and c
 The platform provides two dedicated, role-tailored web interfaces backed by modular microservices:
 
 ### 🏥 1. Patient & Customer Portal
+- **Booking policies**: Configure both terms and privacy text for each facility during onboarding or in its profile. Guests must accept both for each booking. Signed-in patients accept them on their first booking, and their previous acceptance is selected automatically for later bookings with the same facility and policy version; changed policies require acceptance again. The server records the accepted text, version and time with the appointment. Staff-created bookings are unchanged. Acceptance does not prove reading or understanding; have a legal adviser review each facility's policies. Appointment and acceptance storage share the platform's existing non-production persistence limitations.
 - **Atomic Online Consultation Booking**: Interactive calendar picker with real-time slot availability, conflict detection, and calendar invite generation.
 - **Personal Health Record (PHR) / My Summary**: Secure access to medical consultations, clinical case summaries, diagnosis timeline, and symptom progression records.
 - **Prescription & Remedy Viewer**: Clear display of prescribed homeopathic remedies, potencies (30C, 200C, 1M, 6X), dosage forms (globules, drops, tissue salts), frequency, and dietary guidelines.
 - **Online Medicine Dispensary & Cart**: Seamless ordering of prescribed remedies with formulation information, real-time stock status, price calculations (INR), and delivery checkout.
 - **Billing & Invoice Management**: Transparent consultation fee breakdown, payment simulation (UPI, Cards, NetBanking), transaction reference (UTR) tracking, and printable tax receipts.
 - **Follow-Up & Feedback Management**: Post-consultation recovery status reporting, automated follow-up due date alerts, and patient satisfaction feedback.
+- **Google Reviews**: An optional guest and patient section requests a tenant's public Google Maps rating, count, and up to five reviews on demand, with a carousel and rating filter for the returned reviews. These are separate from private portal feedback.
 - **AI Health Assistant (AgastyaBot)**: Integrated chat widget providing instant answers to patient inquiries, clinic hours, booking assistance, and remedy precautions.
 - **Mobile Worker Mode**: Lightweight, high-performance PWA view optimized for field health workers and low-bandwidth connections.
+
+Google Reviews setup: enable Places API (New) and billing in Google Cloud, restrict a server-side API key, and set `GOOGLE_PLACES_API_KEY` in the backend environment (or root environment for Docker Compose). Enable Google Reviews for the tenant and enter its correct Google Place ID during onboarding or customization. The review link is optional and is not used to retrieve reviews. The section fetches fresh data when opened, does not cache or store Places content, and is unavailable in demo mode. Places returns at most five relevance-selected reviews; it does not provide daily counts or all reviews. Review [Google's Places policies](https://developers.google.com/maps/documentation/places/web-service/policies), attribution requirements, and applicable billing before deployment.
 
 ### 🩺 2. Doctor & Clinical Administration Console
 - **Multi-Tenant Medical Center Switching**: Instant toggle between hospital tenants (e.g., *Agastya Classical Homeopathy* vs *Apollo TeleHealth*) with dynamic theme and roster adaptation.
@@ -110,7 +127,7 @@ The platform provides two dedicated, role-tailored web interfaces backed by modu
 
 ### 👑 3. Super Admin & Multi-Hospital Platform Governance
 - **3-Tier Role-Based Access Control (RBAC)**:
-  - `super_admin`: Cross-hospital platform administrator with master tenant creation rights and platform-wide dev mode toggles. Can access hospital admin views but regular admins can never access super admin privileges.
+  - `super_admin`: Cross-hospital platform administrator with tenant creation rights. Clinical access is not yet consistently blocked across all endpoints.
   - `admin`: Clinic-specific director with full authority over doctor rosters, patient records, inventory, and clinical scheduling.
   - `patient` / `guest`: Consumer portal with self-service registration scoped strictly to the selected clinic tenant.
 - **Dynamic Hospital & Doctor Onboarding**:
@@ -286,6 +303,47 @@ This starts:
 ---
 
 ### 🖥️ Accessing the 3 Core Dashboards
+
+The demo credentials and quick sign-in controls below are available only in mock mode.
+Set `VITE_USE_MOCK_DATA=false` for real-data mode; this hides quick demo sign-in.
+Voice Studio and browser-based clinical AI are unavailable in real-data mode until
+secure server-side processing and retention controls are implemented.
+Online payments are unavailable in real-data mode until a gateway and server-side
+payment verification are implemented; mock mode continues to simulate payments.
+Public patient registration and email OTP delivery/verification are unavailable in
+real-data mode. PostgreSQL-backed partner staff invitations, tenant memberships,
+password login, and authenticator-app TOTP setup/verification are now wired; existing
+accounts require a separate account-linking workflow. Tenant Admins can manage
+members and roles. Role-specific access to the clinical, scheduling, billing, and
+pharmacy screens is not yet fully wired, so staff accounts other than Tenant Admins
+must not be treated as operational users. Production account bootstrap/migration,
+clinical-data isolation, and session-revocation reliability are still incomplete.
+The local self-hosted stack also uses development defaults, including automatic
+email confirmation, and is not production-ready.
+Real-data prescription parsing, clinical recordings, the legacy patient-records
+API, and staff access to individual patient timelines are unavailable until
+trusted patient-to-hospital assignments and secure processing are implemented.
+Real-data visit and prescription creation are disabled in the frontend to prevent
+success messages for writes that cannot yet be safely persisted.
+Tenant-scoped doctor and staff memberships can be invited with least-privilege
+role templates, but separate role-specific dashboards and full permission checks
+on clinical routes remain incomplete. Direct doctor account onboarding is blocked
+to avoid incorrectly granting hospital-admin access.
+Real-data use remains blocked by these issues and those in the
+[frontend architecture review](doc/FRONTEND_ARCHITECTURE_REVIEW.md).
+
+Customization delegation is denied by default. A super administrator can grant
+individual hospital, doctor, and branding sections and feature controls; an
+administrator must also have a matching hospital assignment. Server-side
+customization routes enforce these grants and the super-admin feature limits.
+This is not yet end-to-end tenant isolation: server configuration hydration,
+revocation synchronization, feature enforcement throughout all dashboards,
+clinical data scoping, and an audit of all public responses for credential
+exposure still need completion and live integration testing.
+The visit-summary list restricts hospital admins to records explicitly tagged
+with their assigned hospital; legacy records without a hospital tag are not
+included in their list and require a verified migration.
+Do not use the platform for real patient data until those gaps are resolved.
 
 Once `npm run dev:all` is running, open **`http://localhost:5173`** in your browser. You can seamlessly switch between all 3 platform tiers:
 

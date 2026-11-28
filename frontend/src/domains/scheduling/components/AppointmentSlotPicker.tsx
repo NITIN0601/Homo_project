@@ -1,8 +1,8 @@
-import React, { useMemo, useRef, useEffect } from "react";
-import { useApp } from "@app/store";
+import React, { useMemo, useRef, useEffect, useState } from "react";
+import { api } from "@app/api/apiServiceFacade";
+import { useScheduling } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import {
-  HOSPITAL,
   THEME_COLORS,
 } from "../../../core/config";
 import { formatDateFull } from "../../../shared/utils/format";
@@ -11,7 +11,7 @@ import {
 } from "../model/schedulingEngine";
 import type { LocalizedUserSlot } from "../../../core/timezone";
 import type { HospitalDoctor } from "@core/types/tenant";
-import type { DoctorSummary } from "@core/types";
+import type { DoctorSummary, SchedulingAvailabilityResponse } from "@core/types";
 
 interface AppointmentSlotPickerProps {
   selectedDate: string;
@@ -32,21 +32,60 @@ export const AppointmentSlotPicker: React.FC<AppointmentSlotPickerProps> = ({
   selectedDoctor,
   error,
 }) => {
-  const { state, userTzInfo, hospitalTimeInfo } = useApp();
+  const { userTzInfo, hospitalTimeInfo } = useScheduling();
   const { tenant } = useTenant();
 
-  // Extract booked slots across dates
-  const bookedSlots = useMemo(() => {
-    return state.appointments
-      .filter((a) => a.status !== "Cancelled")
-      .flatMap((a) => [
-        a.hospitalSlot || a.slot || a.time,
-        `${a.hospitalDate || a.date}_${a.hospitalSlot || a.slot || a.time}`,
-      ])
-      .filter(Boolean);
-  }, [state.appointments]);
-
-  const activeDoc = selectedDoctor || tenant.doctor;
+  const [availability, setAvailability] = useState<SchedulingAvailabilityResponse | null>(null);
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const activeDoc = selectedDoctor === undefined ? tenant.doctor : selectedDoctor;
+  useEffect(() => {
+    if (!selectedDate) return;
+    const controller = new AbortController();
+    const start = new Date(`${selectedDate}T12:00:00Z`);
+    start.setUTCDate(start.getUTCDate() - 1);
+    setAvailability(null);
+    setAvailabilityError(null);
+    const refresh = async () => {
+      setChecking(true);
+      try {
+        const result = await api.appointments.getAvailability(
+          tenant.id, start.toISOString().slice(0, 10), activeDoc?.id, controller.signal,
+        );
+        if (!controller.signal.aborted) {
+          setAvailability(result);
+          setAvailabilityError(null);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setAvailabilityError(error instanceof Error ? error.message : "Availability could not be checked.");
+          setAvailability(null);
+        }
+      } finally {
+        if (!controller.signal.aborted) setChecking(false);
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => { void refresh(); }, 30_000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [selectedDate, tenant.id, activeDoc?.id]);
+  const bookedSlots = useMemo(() => availability?.slots
+    .filter((slot) => slot.available_capacity === 0)
+    .map((slot) => `${slot.date}_${slot.slot}`) || [], [availability]);
+  const operationalSlotsByDate = useMemo(() => {
+    if (!selectedDate) return {};
+    const result: Record<string, string[]> = {};
+    const date = new Date(`${selectedDate}T12:00:00Z`);
+    for (const offset of [-1, 0, 1]) {
+      const day = new Date(date);
+      day.setUTCDate(day.getUTCDate() + offset);
+      result[day.toISOString().slice(0, 10)] = [];
+    }
+    for (const slot of availability?.slots || []) result[slot.date]?.push(slot.slot);
+    return result;
+  }, [selectedDate, availability]);
+  const slotStartTimes = useMemo(() => Object.fromEntries((availability?.slots || [])
+    .map((slot) => [`${slot.date}_${slot.slot}`, slot.start_time])), [availability]);
 
   // Modular Scheduling Engine: compute date availability, elapsed status, and localized slots
   const operatingStatus = useMemo(
@@ -55,11 +94,13 @@ export const AppointmentSlotPicker: React.FC<AppointmentSlotPickerProps> = ({
         selectedDate,
         userTzInfo.timeZone,
         bookedSlots,
-        state.blockedDates,
+        [],
         tenant.hours,
-        activeDoc
+        activeDoc,
+        operationalSlotsByDate,
+        slotStartTimes,
       ),
-    [selectedDate, userTzInfo.timeZone, bookedSlots, state.blockedDates, tenant.hours, activeDoc]
+    [selectedDate, userTzInfo.timeZone, bookedSlots, tenant.hours, activeDoc, operationalSlotsByDate, slotStartTimes]
   );
 
   const onSelectSlotRef = useRef(onSelectSlot);
@@ -91,36 +132,17 @@ export const AppointmentSlotPicker: React.FC<AppointmentSlotPickerProps> = ({
       </div>
     );
   }
-
-  // Doctor full-day Out of Office block
-  const fullDayBlocked = state.blockedDates.find((b) => b.date === selectedDate && b.allDay !== false);
-  const partialBlocks = state.blockedDates.filter((b) => b.date === selectedDate && b.allDay === false);
-
-  if (fullDayBlocked) {
-    return (
-      <div className="bg-rose-50 rounded-2xl border border-rose-200 p-6 text-center animate-fadeIn">
-        <span className="text-3xl block mb-2" aria-hidden="true">🏖️</span>
-        <h3 className="text-rose-900 font-bold text-base mb-1">Doctor Out of Office / Unavailable All Day</h3>
-        <p className="text-rose-700 text-xs font-medium mb-3">
-          {tenant.doctor?.name || HOSPITAL.DOCTOR_NAME} is unavailable on{" "}
-          <strong className="font-bold underline">
-            {formatDateFull(selectedDate + "T00:00:00")}
-          </strong>
-        </p>
-        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-100 text-rose-800 text-xs font-bold border border-rose-200">
-          <span>Reason:</span> <span>{fullDayBlocked.reason}</span>
-        </div>
-        <p className="text-stone-500 text-xs mt-3">
-          Appointments cannot be scheduled on doctor blocked dates. Please select an alternate date on the calendar above.
-        </p>
-      </div>
-    );
+  if (!availability) {
+    return <div role={availabilityError ? "alert" : "status"} className="p-4 rounded-xl border border-stone-200 text-sm">
+      {availabilityError || "Checking available doctors and consultation capacity..."}
+    </div>;
   }
 
   const isSunday = new Date(selectedDate + "T00:00:00").getDay() === 0;
 
   return (
     <fieldset
+      disabled={checking}
       className="bg-white rounded-2xl card-shadow p-5 space-y-4"
       aria-label="Select appointment time"
     >
@@ -135,21 +157,6 @@ export const AppointmentSlotPicker: React.FC<AppointmentSlotPickerProps> = ({
           Times shown in <strong className="text-stone-800 font-mono">{userTzInfo.label || userTzInfo.timeZone}</strong>
         </span>
       </div>
-
-      {/* Doctor Partial Hours Block Notice */}
-      {partialBlocks.length > 0 && (
-        <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 flex items-start gap-2.5 animate-fadeIn">
-          <span className="text-lg">⏱️</span>
-          <div>
-            <p className="font-extrabold text-amber-950">Doctor Availability Notice (Partial Day Blocked)</p>
-            <p className="text-amber-800 text-[11px] mt-0.5 leading-relaxed">
-              {tenant.doctor?.name || "The doctor"} is unavailable for specific hours:{" "}
-              {partialBlocks.map((b) => `${b.startTime || "Custom"}–${b.endTime || "Custom"} (${b.reason})`).join("; ")}.
-              Remaining consultation slots are open for appointment booking.
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Notice if all slots on the date have passed or are unavailable */}
       {operatingStatus.allSlotsUnavailable && (

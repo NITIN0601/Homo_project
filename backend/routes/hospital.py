@@ -6,9 +6,12 @@ Enables multi-tenant hospital resolution, doctor roster queries, and branding re
 from datetime import datetime, timezone
 
 from core.config import settings
+from core.google_review_links import validate_google_review_url
 from core.security import require_admin_role, require_super_admin_role
+from core.tenant_domains import normalize_tenant_domain, validate_tenant_host_availability
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from schemas.hospital import (
+    AdminCustomizationPolicyRequest,
     DevModeToggleRequest,
     DoctorCreateRequest,
     HospitalCreateRequest,
@@ -25,6 +28,7 @@ from services.doctor_service import (
 from services.hospital_service import (
     create_hospital,
     delete_hospital,
+    get_all_hospitals,
     get_hospital,
     list_hospitals,
     resolve_hospital,
@@ -32,8 +36,138 @@ from services.hospital_service import (
     update_hospital_customization,
 )
 from services.onboarding_service import onboard
+from services.social_media_service import public_social_config
 
 router = APIRouter(tags=["Hospital & Doctor Multi-Tenancy"])
+
+CUSTOMIZATION_SECTIONS = {
+    "hospital": {"name", "shortName", "facilityType", "tagline", "contact", "legal"},
+    "doctor": {"doctor"},
+    "branding": {"branding"},
+}
+CUSTOMIZABLE_FEATURES = {
+    "enableECommerce", "enableVoiceStudio", "enablePrescriptionScan", "enableOnlinePayments",
+    "enableTelemedicine", "enableCustomerPayments", "enableRawCaseJson", "enableGoogleReviews",
+    "displayDoctorDetails", "enablePatientMedicalRecords", "enableBillingHistory",
+    "enableFollowupFeedback", "enableAgastyaBot", "enablePatientProfileEdit",
+    "allowDoctorCustomBio", "allowDoctorSpecialties", "allowDoctorDirectContact",
+}
+
+PUBLIC_FIELDS = {
+    "hospital": {
+        "id", "slug", "isActive", "domain", "subdomains", "name", "facilityType", "shortName",
+        "tagline", "specialties", "currency", "currencySymbol", "locale", "updatedAt",
+    },
+    "contact": {"phone", "phoneDisplay", "email", "emergencyPhone", "mapsUrl", "googlePlaceId", "googleReviewUrl"},
+    "address": {"street", "city", "state", "pincode", "country"},
+    "branding": {
+        "primaryColor", "primaryDarkColor", "accentColor", "neutralBg", "cardRadius", "buttonRadius",
+        "fontSans", "logoUrl", "bannerUrl", "aboutDocText", "aboutHospitalText",
+    },
+    "doctor": {
+        "id", "name", "title", "regNo", "experienceYears", "qualifications", "aboutText", "bio",
+        "specialties", "avatarUrl", "phone", "email", "consultationFee", "calendarId", "isActive", "isPrimary",
+    },
+    "availability": {"timezone", "days", "morningHours", "eveningHours", "consultationFee", "telemedicineOnly"},
+    "schedule": {"appointmentOnlyDays", "walkinDays", "offDays", "holidays"},
+    "sharingPreferences": {"shareBio", "shareSpecialties", "shareQualifications", "shareDirectPhone", "shareDirectEmail"},
+    "hours": {
+        "timezone", "morningDisplay", "morningStart", "morningEnd", "eveningDisplay", "eveningStart",
+        "eveningEnd", "availableDays", "sundayPolicy", "consultationSlotMinutes", "walkinAllowed",
+        "walkinDaysSummary", "appointmentDaysSummary", "emergencyNotice",
+    },
+    "legal": {"termsConditionsText", "privacyPolicyText", "emergencyNotice", "lastUpdated"},
+    "adminCustomization": {"enabled", "sections", "features"},
+    "whatsapp": {"enabled", "displayNumber", "customGreeting", "chatUrl"},
+    "instagram": {"enabled", "handle", "profileUrl", "autoReplyEnabled", "directBookingEnabled"},
+    "facebook": {"enabled", "pageUrl"},
+    "youtube": {"enabled", "channelUrl", "channelName"},
+    "linkedin": {"enabled", "companyUrl", "companyName"},
+}
+
+
+def _public_fields(value: object, section: str) -> dict:
+    if not isinstance(value, dict):
+        return {}
+    return {key: value[key] for key in PUBLIC_FIELDS[section] if key in value}
+
+
+def _public_doctor(value: object) -> dict:
+    result = _public_fields(value, "doctor")
+    if isinstance(value, dict):
+        if isinstance(value.get("availability"), dict):
+            availability = _public_fields(value["availability"], "availability")
+            if isinstance(value["availability"].get("schedule"), dict):
+                availability["schedule"] = _public_fields(value["availability"]["schedule"], "schedule")
+            result["availability"] = availability
+        if isinstance(value.get("sharingPreferences"), dict):
+            result["sharingPreferences"] = _public_fields(value["sharingPreferences"], "sharingPreferences")
+    return result
+
+
+def _public_hospital(hospital: dict) -> dict:
+    result = _public_fields(hospital, "hospital")
+    for section in ("branding", "hours", "legal", "adminCustomization"):
+        if isinstance(hospital.get(section), dict):
+            result[section] = _public_fields(hospital[section], section)
+    if isinstance(hospital.get("contact"), dict):
+        result["contact"] = _public_fields(hospital["contact"], "contact")
+        if isinstance(hospital["contact"].get("address"), dict):
+            result["contact"]["address"] = _public_fields(hospital["contact"]["address"], "address")
+    for section in ("features", "featureLimits"):
+        if isinstance(hospital.get(section), dict):
+            result[section] = {key: value for key, value in hospital[section].items() if isinstance(value, bool)}
+    if isinstance(hospital.get("doctor"), dict):
+        result["doctor"] = _public_doctor(hospital["doctor"])
+    doctors = list_doctors(str(hospital["id"]))
+    result["doctors"] = [_public_doctor(doctor) for doctor in doctors]
+    if doctors:
+        primary = next((doctor for doctor in doctors if doctor.get("isPrimary")), doctors[0])
+        result["doctor"] = _public_doctor(primary)
+    if isinstance(hospital.get("socialMedia"), dict):
+        result["socialMedia"] = public_social_config(hospital["socialMedia"])
+    return result
+
+
+def _exact_hospital(hospital_id: str) -> dict:
+    target = hospital_id.strip().lower()
+    hospital = next((h for h in get_all_hospitals() if str(h.get("id", "")).lower() == target), None)
+    if not hospital:
+        raise HTTPException(status_code=404, detail="Hospital not found.")
+    return hospital
+
+
+def _require_customization_scope(user: dict, hospital: dict) -> None:
+    _require_hospital_scope(user, str(hospital["id"]))
+    if user.get("role") != "super_admin" and not hospital.get("adminCustomization", {}).get("enabled", False):
+        raise HTTPException(status_code=403, detail="Admin customization is disabled.")
+
+
+def _require_hospital_scope(user: dict, hospital_id: str) -> None:
+    if user.get("role") == "super_admin":
+        return
+    assigned = user.get("hospital_id")
+    if not isinstance(assigned, str) or not hospital_id.strip() or assigned.strip().lower() != hospital_id.strip().lower():
+        raise HTTPException(status_code=403, detail="Admin is not assigned to this hospital.")
+
+
+def _validate_customization_policy(policy: AdminCustomizationPolicyRequest) -> None:
+    if set(policy.sections) - CUSTOMIZATION_SECTIONS.keys() or set(policy.features) - CUSTOMIZABLE_FEATURES:
+        raise HTTPException(status_code=422, detail="Unknown customization section or feature.")
+
+
+@router.put("/super-admin/hospitals/{hospital_id}/customization-policy")
+async def update_customization_policy(
+    hospital_id: str,
+    req: AdminCustomizationPolicyRequest,
+    user: dict = Depends(require_super_admin_role),
+):
+    hospital = _exact_hospital(hospital_id)
+    _validate_customization_policy(req)
+    hospital["adminCustomization"] = req.model_dump()
+    hospital["updatedAt"] = datetime.now(timezone.utc).isoformat()
+    save_hospital(hospital)
+    return {"status": "success", "hospital_id": hospital_id, "adminCustomization": hospital["adminCustomization"]}
 
 
 @router.post("/onboard", summary="Unified Onboarding Endpoint (Hospital, Doctor, or Patient)")
@@ -52,6 +186,26 @@ async def unified_onboard_endpoint(
 
     if target == "hospital" and user.get("role") != "super_admin":
         raise HTTPException(status_code=403, detail="Super Admin role required to onboard a hospital.")
+    if target == "doctor":
+        raise HTTPException(status_code=503, detail="Separate doctor account onboarding is not configured.")
+    if target in ("doctor", "patient"):
+        hospital_id = payload.get("hospital_id") or payload.get("hospitalId")
+        if not isinstance(hospital_id, str) or not hospital_id.strip():
+            raise HTTPException(status_code=400, detail="hospital_id is required.")
+        if payload.get("hospital_id") and payload.get("hospitalId") and payload["hospital_id"] != payload["hospitalId"]:
+            raise HTTPException(status_code=400, detail="Conflicting hospital identifiers.")
+        _require_hospital_scope(user, hospital_id)
+        _exact_hospital(hospital_id)
+        payload["hospital_id"] = hospital_id.strip().lower()
+        if target == "patient" and payload.get("password") and not settings.USE_MOCK_DATA:
+            raise HTTPException(status_code=503, detail="Patient registration requires verified email, phone, and MFA.")
+    if target == "hospital" and payload.get("admin_customization") is not None:
+        try:
+            policy = AdminCustomizationPolicyRequest.model_validate(payload["admin_customization"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid customization policy.") from exc
+        _validate_customization_policy(policy)
+        payload["admin_customization"] = policy.model_dump()
 
     try:
         return await onboard(target, payload, actor_email=user.get("email", "admin"))
@@ -66,8 +220,10 @@ async def onboard_hospital_endpoint(
 ):
     """
     Super Admin Onboarding Master Flow:
-    Delegates to unified onboarding engine with doctor provisioning, Google OAuth setup, and email.
+    Creates a hospital and lead doctor profile; doctor account activation is unavailable.
     """
+    if req.admin_customization is not None:
+        _validate_customization_policy(req.admin_customization)
     try:
         return await onboard("hospital", req.model_dump(), actor_email=user.get("email", "superadmin"))
     except ValueError as ve:
@@ -84,17 +240,21 @@ async def update_hospital_features_endpoint(
     Super Admin Feature & Layout Governor:
     Dynamically toggles functionalities what doctor can view and what patient can view.
     """
-    hospital = get_hospital(hospital_id)
-    if not hospital:
-        raise HTTPException(status_code=404, detail=f"Hospital '{hospital_id}' not found.")
-
+    hospital = _exact_hospital(hospital_id)
+    if set(req.features) - CUSTOMIZABLE_FEATURES:
+        raise HTTPException(status_code=422, detail="Unknown feature.")
+    if req.adminCustomization is not None:
+        _validate_customization_policy(req.adminCustomization)
+        hospital["adminCustomization"] = req.adminCustomization.model_dump()
     hospital["features"] = {**(hospital.get("features") or {}), **req.features}
+    hospital["featureLimits"] = {**(hospital.get("featureLimits") or {}), **req.features}
     save_hospital(hospital)
     return {
         "status": "success",
         "message": f"Features updated for '{hospital.get('name')}'.",
         "hospital_id": hospital_id,
         "features": hospital["features"],
+        "adminCustomization": hospital.get("adminCustomization"),
     }
 
 
@@ -105,11 +265,32 @@ async def update_hospital_details_endpoint(
     user: dict = Depends(require_super_admin_role),
 ):
     """Platform Super Admin: Updates hospital branding, contact, doctor, or configuration."""
-    hospital = get_hospital(hospital_id)
-    if not hospital:
-        raise HTTPException(status_code=404, detail=f"Hospital '{hospital_id}' not found.")
+    hospital = _exact_hospital(hospital_id)
+    contact_updates = payload.get("contact")
+    if isinstance(contact_updates, dict) and "googleReviewUrl" in contact_updates:
+        try:
+            contact_updates["googleReviewUrl"] = validate_google_review_url(
+                contact_updates["googleReviewUrl"]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if "domain" in payload:
+        try:
+            domain = normalize_tenant_domain(payload["domain"])
+            validate_tenant_host_availability(
+                str(hospital.get("id") or hospital_id),
+                domain,
+                get_all_hospitals(),
+                exclude_tenant_id=str(hospital.get("id") or hospital_id),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        payload["domain"] = domain
 
     for k, v in payload.items():
+        if k in ("id", "hospitalId", "hospital_id"):
+            raise HTTPException(status_code=422, detail="Doctor identity and hospital assignment cannot be changed here.")
         if k != "id":
             if isinstance(v, dict) and isinstance(hospital.get(k), dict):
                 hospital[k].update(v)
@@ -120,7 +301,7 @@ async def update_hospital_details_endpoint(
     return {
         "status": "success",
         "message": f"Hospital '{hospital.get('name')}' updated successfully.",
-        "hospital": hospital,
+        "hospital": _public_hospital(hospital),
     }
 
 
@@ -136,14 +317,30 @@ async def update_doctor_endpoint(
 ):
     """Updates a doctor's credentials, qualifications, fees, and bio."""
     doc = get_doctor(doctor_id, hospital_id=hospital_id)
-    if not doc:
+    if not doc or str(doc.get("id", "")).lower() != doctor_id.strip().lower():
         raise HTTPException(status_code=404, detail=f"Doctor '{doctor_id}' not found.")
+    if user.get("role") != "super_admin":
+        doc_hospital_id = doc.get("hospitalId") or doc.get("hospital_id")
+        if not doc_hospital_id or (hospital_id and doc_hospital_id.lower() != hospital_id.lower()):
+            raise HTTPException(status_code=403, detail="Doctor is not assigned to this hospital.")
+        hospital = _exact_hospital(doc_hospital_id)
+        _require_customization_scope(user, hospital)
+        if "doctor" not in hospital.get("adminCustomization", {}).get("sections", []):
+            raise HTTPException(status_code=403, detail="Doctor customization is not delegated.")
 
     for k, v in payload.items():
         if k != "id":
             doc[k] = v
     doc["updatedAt"] = datetime.now(timezone.utc).isoformat()
-    save_doctor(doc)
+    try:
+        from schemas.hospital import DoctorAvailabilitySchema
+        from services.scheduling_service import validate_doctor_schedule
+        availability = DoctorAvailabilitySchema.model_validate(doc.get("availability") or {}).model_dump()
+        validate_doctor_schedule(_exact_hospital(doc["hospitalId"]), availability)
+        doc["availability"] = availability
+        save_doctor(doc)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Sync to hospital tenant metadata if lead/primary
     h_id = hospital_id or doc.get("hospitalId")
@@ -192,7 +389,11 @@ async def delete_doctor_endpoint(
     user: dict = Depends(require_admin_role),
 ):
     """Admin / Super Admin: Soft-deactivates or removes a doctor from the hospital roster."""
-    deleted = delete_doctor(doctor_id, hospital_id=hospital_id, soft_delete=not permanent)
+    doc = next((d for d in list_doctors(hospital_id, active_only=False) if d["id"] == doctor_id), None)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Doctor not found.")
+    _require_hospital_scope(user, doc["hospitalId"])
+    deleted = delete_doctor(doctor_id, hospital_id=doc["hospitalId"], soft_delete=not permanent)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Doctor '{doctor_id}' not found.")
     return {
@@ -213,12 +414,19 @@ async def update_hospital_customization_endpoint(
     Hospital Admin & Super Admin: Updates hospital branding, contact info, operating hours,
     and doctor credentials from the Customization Tab with real-time persistent SSOT.
     """
+    hospital = _exact_hospital(hospital_id)
+    _require_customization_scope(user, hospital)
+    if user.get("role") != "super_admin":
+        sections = hospital.get("adminCustomization", {}).get("sections", [])
+        permitted = set().union(*(CUSTOMIZATION_SECTIONS.get(section, set()) for section in sections))
+        if set(payload) - permitted:
+            raise HTTPException(status_code=403, detail="Customization section is not delegated.")
     try:
         updated = update_hospital_customization(hospital_id, payload)
         return {
             "status": "success",
             "message": f"Customization for '{updated.get('name')}' saved and synchronized live.",
-            "hospital": updated,
+            "hospital": _public_hospital(updated),
         }
     except ValueError as ve:
         raise HTTPException(status_code=404, detail=str(ve))
@@ -232,7 +440,7 @@ async def create_hospital_endpoint(
     """Platform Super Admin: Registers a new hospital tenant with branding and features."""
     try:
         new_h = create_hospital(req.model_dump())
-        return {"status": "created", "hospital": new_h}
+        return {"status": "created", "hospital": _public_hospital(new_h)}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
 
@@ -243,8 +451,13 @@ async def create_doctor_endpoint(
     user: dict = Depends(require_admin_role),
 ):
     """Admin / Super Admin: Provisions a doctor profile for the designated hospital."""
+    _require_hospital_scope(user, req.hospital_id)
+    hospital = _exact_hospital(req.hospital_id)
     try:
-        new_doc = create_doctor(req.model_dump())
+        from services.scheduling_service import validate_doctor_schedule
+        data = req.model_dump()
+        validate_doctor_schedule(hospital, data["availability"])
+        new_doc = create_doctor(data)
         return {"status": "created", "doctor": new_doc}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -256,6 +469,8 @@ async def toggle_dev_mode_endpoint(
     user: dict = Depends(require_super_admin_role),
 ):
     """Platform Super Admin: Dynamically switches backend between Mock Dev Mode and Real DB."""
+    if settings.IS_PRODUCTION:
+        raise HTTPException(status_code=403, detail="Mock mode cannot be changed in production.")
     settings.USE_MOCK_DATA = req.use_mock_data
     return {
         "status": "updated",
@@ -268,7 +483,7 @@ async def toggle_dev_mode_endpoint(
 @router.get("/clinics", include_in_schema=False)
 async def list_hospitals_endpoint(active_only: bool = Query(default=True)):
     """Returns list of registered hospital/clinic tenants."""
-    return list_hospitals(active_only=active_only)
+    return [_public_hospital(hospital) for hospital in list_hospitals(active_only=active_only)]
 
 
 @router.get("/hospitals/active", summary="Resolve active hospital from request headers or subdomain")
@@ -284,17 +499,19 @@ async def get_active_hospital_endpoint(
         headers["x-tenant-id"] = x_tenant_id
     if host:
         headers["host"] = host
-    return resolve_hospital(headers=headers)
+    hospital = _exact_hospital(x_tenant_id) if x_tenant_id else resolve_hospital(headers=headers)
+    return _public_hospital(hospital)
 
 
 @router.get("/hospitals/{hospital_id}", summary="Get hospital tenant by ID or slug")
 @router.get("/clinics/{hospital_id}", include_in_schema=False)
 async def get_hospital_endpoint(hospital_id: str):
     """Retrieves hospital profile, branding, contacts, and features."""
-    h = get_hospital(hospital_id)
-    if not h:
+    target = hospital_id.strip().lower()
+    h = next((h for h in get_all_hospitals() if target in (str(h.get("id", "")).lower(), str(h.get("slug", "")).lower())), None)
+    if h is None:
         raise HTTPException(status_code=404, detail=f"Hospital '{hospital_id}' not found")
-    return h
+    return _public_hospital(h)
 
 
 @router.get("/hospitals/{hospital_id}/doctors", summary="List doctors for a specific hospital")
@@ -324,7 +541,7 @@ async def get_doctor_endpoint(doctor_id: str):
 @router.get("/hospitals/{hospital_id}/features", summary="Get active feature flags for hospital")
 async def get_hospital_features(hospital_id: str):
     """Returns live feature flag state for the hospital tenant."""
-    hospital = get_hospital(hospital_id)
+    hospital = _exact_hospital(hospital_id)
     return {
         "hospital_id": hospital_id,
         "features": hospital.get("features", {}),
@@ -339,12 +556,25 @@ async def update_hospital_features(
     user: dict = Depends(require_admin_role),
 ):
     """Admin-only: Atomically updates feature flags and persists to hospital tenant config."""
-    hospital = get_hospital(hospital_id)
+    hospital = _exact_hospital(hospital_id)
+    _require_customization_scope(user, hospital)
+    if set(features) - CUSTOMIZABLE_FEATURES:
+        raise HTTPException(status_code=422, detail="Unknown feature.")
+    limits = hospital.get("featureLimits") or dict(hospital.get("features") or {})
+    if user.get("role") != "super_admin":
+        delegated = set(hospital.get("adminCustomization", {}).get("features", []))
+        if set(features) - delegated:
+            raise HTTPException(status_code=403, detail="Feature is not delegated.")
+        if any(value and not limits.get(key, False) for key, value in features.items()):
+            raise HTTPException(status_code=403, detail="Feature is disabled by the super administrator.")
+    else:
+        limits = {**limits, **features}
     current_features = hospital.get("features", {})
     updated_features = {**current_features, **features}
     updated_record = {
         **hospital,
         "features": updated_features,
+        "featureLimits": limits,
         "updatedAt": datetime.now(timezone.utc).isoformat(),
     }
     save_hospital(updated_record)

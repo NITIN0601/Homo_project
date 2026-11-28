@@ -5,6 +5,7 @@ export * from "./tenant";
 export type Page =
   | "home"
   | "about"
+  | "google-reviews"
   | "appointments"
   | "cart-page"
   | "order-medicine"
@@ -18,7 +19,7 @@ export type Page =
   | "404";
 
 // ── Authentication & RBAC ────────────────────────────────────────────────────
-export type UserRole = "patient" | "admin" | "super_admin";
+export type UserRole = "patient" | "admin" | "staff" | "super_admin";
 
 export interface SavedCard {
   id: string;
@@ -45,6 +46,10 @@ export interface UserProfile {
   initials: string;
   email: string;
   role: UserRole;
+  tenant_role?: string;
+  tenant_role_id?: string;
+  permissions?: string[];
+  mfa_enabled?: boolean;
   phone?: string;
   address?: UserAddress;
   savedCards?: SavedCard[];
@@ -286,6 +291,9 @@ export interface AppointmentPayload {
   doctorName?: string;
   hospitalId?: string;
   continuityStatus?: string;
+  status?: "Confirmed" | "Pending";
+  emailDelivery?: string;
+  calendarDelivery?: string;
 }
 
 export interface Appointment {
@@ -346,6 +354,19 @@ export interface DoctorSummary {
   is_active: boolean;
   calendar_id?: string;
   is_primary?: boolean;
+  consultation_fee?: number | null;
+  availability?: import("./tenant").DoctorAvailability;
+}
+
+export interface SchedulingAvailabilityResponse {
+  hospital_id: string;
+  slots: {
+    date: string;
+    slot: string;
+    start_time: string;
+    available_doctor_ids: string[];
+    available_capacity: number;
+  }[];
 }
 
 export interface ContinuityPreferenceResponse {
@@ -402,7 +423,7 @@ export interface AppointmentFormValues {
 export type AppointmentFormErrors = Partial<Record<keyof AppointmentFormValues, string>>;
 
 // ── Global App State (SSOT) ───────────────────────────────────────────────────
-export type AdminTab = "dashboard" | "appointments" | "patients" | "inventory" | "dispatches" | "calendar" | "billing" | "customization";
+export type AdminTab = "dashboard" | "appointments" | "patients" | "inventory" | "dispatches" | "calendar" | "billing" | "customization" | "team";
 
 export interface BlockedCalendarDate {
   id: string;

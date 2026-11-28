@@ -91,13 +91,29 @@ export function cn(...inputs: ClassValue[]): string {
 
 ---
 
-### 5. `Modal` / `Dialog` (`src/components/ui/Modal.tsx`)
+### 5. `Modal` / `Dialog` (`frontend/src/shared/ui/Modal.tsx`)
 - **Base Guarantees**:
   - Backdrop blur overlay with fade-in animation.
   - Keyboard listener: `ESC` key dismisses modal.
   - Focus trap and `aria-modal="true"`.
   - Body scroll lock during modal presentation.
   - Responsive sizing: `sm`, `md`, `lg`, `xl`, `full`.
+  - All portal dialogs, the cart drawer, and the sign-in/profile panel use this template. The chat widget remains a non-modal conversation widget.
+  - `presentation="dialog"` (default) centers the card; `"drawer"` keeps the right-edge slide transition; `"popover"` positions the account panel beneath desktop navigation.
+  - `title`, `subtitle`, `headerActions`, and `footer` compose content without duplicating the overlay, header, body, footer, or keyboard/scroll behavior. `Modal.Header`, `Modal.Body`, and `Modal.Footer` use the same primitives internally.
+  - Render dialogs into `document.body` so navigation/backdrop-filter ancestors cannot clip them. Dialog overlays sit above navigation; nested provider settings sit above their parent dialog.
+  - Bound cards using `100dvh` minus viewport padding. Headers and action footers do not shrink; content uses `flex-1 min-h-0 overflow-y-auto`.
+  - Put long-form primary actions in the `footer` slot. Preserve native validation/submission with a unique form ID and the submit button's `form` attribute.
+  - Verify titles, close controls, and actions at mobile portrait, short landscape, and desktop sizes. Keep drawer-specific layouts and transitions rather than replacing them with centered dialogs.
+
+```tsx
+<Modal isOpen={isOpen} onClose={onClose} title="Update partner" size="lg"
+  footer={<Button type="submit" form={formId}>Save changes</Button>}>
+  <form id={formId} onSubmit={handleSubmit}>
+    {/* Feature-specific fields */}
+  </form>
+</Modal>
+```
 
 ---
 

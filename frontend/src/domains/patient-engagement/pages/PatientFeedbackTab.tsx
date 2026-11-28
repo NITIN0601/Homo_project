@@ -1,9 +1,17 @@
 import React, { useState } from "react";
-import { useApp } from "@app/store";
+import { useAuth } from "@app/store";
 import { useTenant } from "@core/tenancy";
+import { USE_MOCK_DATA } from "@core/config";
 import type { VisitSummaryRecord } from "@core/types";
-import { type CustomerFeedback, INITIAL_CUSTOMER_FEEDBACKS } from "../model/feedback";
+import {
+  getCustomerFeedbackStorageKey,
+  INITIAL_CUSTOMER_FEEDBACKS,
+  isCustomerFeedbackList,
+  type CustomerFeedback,
+} from "../model/feedback";
+import { feedbackService } from "../api/feedbackService";
 import { HOSPITAL, DOCTOR } from "../../../core/config";
+import { isValidGoogleReviewUrl } from "../../../core/tenancy/googleReviewLinks";
 import { formatDateTime } from "../../../shared/utils/format";
 import { Button, Textarea } from "../../../shared/ui";
 
@@ -23,64 +31,65 @@ export const PatientFeedbackTab: React.FC<PatientFeedbackTabProps> = ({
   onTabSwitch,
   navigateTo,
 }) => {
-  const { state } = useApp();
-  const { authUser } = state;
+  const { authUser } = useAuth();
   const { tenant } = useTenant();
 
   const [feedbackRating, setFeedbackRating] = useState<number>(5);
   const [feedbackStatus, setFeedbackStatus] = useState<string>("Significantly Better");
   const [feedbackTopic, setFeedbackTopic] = useState<string>("topic: Consultation & Diagnosis");
   const [feedbackComments, setFeedbackComments] = useState<string>("");
-  const [allowGoogleReview, setAllowGoogleReview] = useState<boolean>(true);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState<boolean>(false);
-  const [isSubmittingFeedback, setIsSubmittingFeedback] = useState<boolean>(false);
-  const [copiedFeedbackNotice, setCopiedFeedbackNotice] = useState<boolean>(false);
-  const [lastSubmittedReviewText, setLastSubmittedReviewText] = useState<string>("");
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmittingFeedback(true);
-    const reviewCategory = feedbackTopic.replace("topic: ", "").trim();
-    const userComments = feedbackComments.trim() || "Consultation and care were thorough, attentive, and highly professional.";
-    const formattedReview = `[${feedbackRating}/5 Stars] ${reviewCategory} · Recovery: ${feedbackStatus}\n\n${userComments}`;
-    setLastSubmittedReviewText(formattedReview);
-
-    // If user permitted Google Review showcase, copy to clipboard & redirect to Google Review page
-    if (allowGoogleReview) {
-      try {
-        navigator.clipboard.writeText(formattedReview);
-      } catch { }
-      const googleUrl =
-        tenant.contact.googleReviewUrl ||
-        "https://search.google.com/local/writereview?placeid=ChIJN1t_tDeuEmsRUsoyG83frY4";
-      window.open(googleUrl, "_blank", "noopener,noreferrer");
+    setFeedbackError(null);
+    if (!authUser || !patientId || authUser.id !== patientId) {
+      setFeedbackError("Sign in to the patient account before submitting feedback.");
+      return;
     }
 
-    const newFeedback: CustomerFeedback = {
-      id: `fb-${Date.now()}`,
-      patientId: patientId || "usr-001",
-      patientName: authUser?.name || medicalFile.patientName || "Valued Patient",
-      patientEmail: authUser?.email || "patient@example.com",
-      rating: feedbackRating,
-      status: "pending",
-      topic: feedbackTopic,
-      comments: userComments,
-      recoveryStatus: feedbackStatus,
-      submittedAt: formatDateTime(),
-      publishedToGoogle: allowGoogleReview,
-      googleReviewSyncUrl: tenant.contact.googleReviewUrl,
-    };
     try {
-      const existingRaw = localStorage.getItem("ehr_customer_feedbacks") || localStorage.getItem("agastya_customer_feedbacks");
-      const existingList: CustomerFeedback[] = existingRaw ? JSON.parse(existingRaw) : INITIAL_CUSTOMER_FEEDBACKS;
-      localStorage.setItem("ehr_customer_feedbacks", JSON.stringify([newFeedback, ...existingList]));
-    } catch { }
-
-    setTimeout(() => {
-      setIsSubmittingFeedback(false);
+      if (USE_MOCK_DATA) {
+        const newFeedback: CustomerFeedback = {
+          id: `fb-${Date.now()}`,
+          patientId: authUser.id,
+          patientName: authUser.name || medicalFile.patientName,
+          patientEmail: authUser.email,
+          rating: feedbackRating,
+          status: "pending",
+          topic: feedbackTopic,
+          comments: feedbackComments.trim(),
+          recoveryStatus: feedbackStatus,
+          submittedAt: formatDateTime(),
+        };
+        const storageKey = getCustomerFeedbackStorageKey(tenant.id);
+        const existingRaw = localStorage.getItem(storageKey);
+        const demoFeedback = tenant.id === "agastya" ? INITIAL_CUSTOMER_FEEDBACKS : [];
+        const stored: unknown = existingRaw ? JSON.parse(existingRaw) : demoFeedback;
+        if (!isCustomerFeedbackList(stored)) {
+          throw new Error("Stored feedback has an invalid format.");
+        }
+        localStorage.setItem(storageKey, JSON.stringify([newFeedback, ...stored]));
+      } else {
+        await feedbackService.submit({
+          rating: feedbackRating,
+          topic: feedbackTopic,
+          comments: feedbackComments.trim(),
+          recoveryStatus: feedbackStatus,
+        });
+      }
       setFeedbackSubmitted(true);
-    }, 600);
+    } catch (error) {
+      console.error("Could not submit patient feedback.", error);
+      setFeedbackError(error instanceof Error ? error.message : "Feedback could not be submitted.");
+    }
   };
+  const googleReviewUrl = tenant.contact.googleReviewUrl || "";
+  const showGoogleReviewLink =
+    tenant.features.enableGoogleReviews &&
+    isValidGoogleReviewUrl(googleReviewUrl) &&
+    Boolean(googleReviewUrl.trim());
 
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -138,62 +147,41 @@ export const PatientFeedbackTab: React.FC<PatientFeedbackTabProps> = ({
             <span>Submit Treatment Response & Doctor Feedback</span>
           </h3>
           <p className="text-xs text-stone-500 mt-0.5">
-            Feedback is confidential and securely transmitted directly to {tenant.doctor.name || HOSPITAL.DOCTOR_NAME} for review prior to your next appointment.
+            {USE_MOCK_DATA
+              ? "Demo mode: feedback is stored in this browser for this clinic only."
+              : "Your private feedback is sent to this clinic for review. It is not posted to Google."}
           </p>
         </div>
+
+        {showGoogleReviewLink && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4">
+            <p className="text-sm text-blue-950">
+              Want to leave a separate public review? You will write and submit it directly on Google.
+            </p>
+            <a
+              href={googleReviewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-xl bg-blue-700 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800"
+            >
+              Write a Google review
+            </a>
+          </div>
+        )}
 
         {feedbackSubmitted ? (
           <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-6 text-center space-y-4 animate-fadeIn">
             <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl mx-auto">
               ✓
             </div>
-            <h4 className="text-base font-bold text-emerald-900">Feedback Successfully Submitted!</h4>
+            <h4 className="text-base font-bold text-emerald-900">
+              {USE_MOCK_DATA ? "Feedback Saved in Demo Mode" : "Feedback Submitted"}
+            </h4>
             <p className="text-xs text-emerald-800 max-w-md mx-auto leading-relaxed">
-              Thank you for your update. {tenant.doctor.name || HOSPITAL.DOCTOR_NAME} has received your treatment feedback and symptom notes. Your clinical file has been annotated accordingly.
+              {USE_MOCK_DATA
+                ? "Thank you. Your feedback is stored only in this browser and has not been sent to the clinic."
+                : `Thank you. Your private feedback was sent to ${tenant.name} for review. It was not copied to Google.`}
             </p>
-
-            {allowGoogleReview && lastSubmittedReviewText && (
-              <div className="bg-white border-2 border-emerald-300 rounded-2xl p-5 text-left max-w-lg mx-auto space-y-3 shadow-md">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-stone-900 flex items-center gap-1.5">
-                    <span>🌟</span> Google Review Copied to Clipboard!
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (lastSubmittedReviewText) {
-                        navigator.clipboard.writeText(lastSubmittedReviewText);
-                        setCopiedFeedbackNotice(true);
-                        setTimeout(() => setCopiedFeedbackNotice(false), 2500);
-                      }
-                    }}
-                    className="text-[10px] bg-stone-100 hover:bg-stone-200 text-stone-700 font-bold px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
-                  >
-                    {copiedFeedbackNotice ? "✓ Copied to Clipboard!" : "📋 Re-Copy Review Text"}
-                  </button>
-                </div>
-
-                <div className="bg-stone-50 p-3 rounded-xl border border-stone-200 text-[11px] text-stone-700 font-sans whitespace-pre-wrap">
-                  {lastSubmittedReviewText}
-                </div>
-
-                <p className="text-[11px] text-stone-600 leading-relaxed">
-                  Google Maps opened in a new tab. To publish with your Google Account, simply <strong>paste</strong> (<kbd className="px-1.5 py-0.5 bg-stone-100 border border-stone-300 rounded text-[10px] font-mono">Ctrl+V</kbd> / <kbd className="px-1.5 py-0.5 bg-stone-100 border border-stone-300 rounded text-[10px] font-mono">⌘V</kbd>) into Google Reviews and select <strong>Post</strong>.
-                </p>
-
-                <div className="pt-1">
-                  <a
-                    href={tenant.contact.googleReviewUrl || "https://search.google.com/local/writereview?placeid=ChIJN1t_tDeuEmsRUsoyG83frY4"}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs text-emerald-700 hover:text-emerald-900 font-bold underline cursor-pointer"
-                  >
-                    <span>⭐ Re-open Google Maps Review Dialog</span>
-                    <span>→</span>
-                  </a>
-                </div>
-              </div>
-            )}
 
             <div className="pt-2 flex flex-wrap justify-center gap-3">
               <Button
@@ -202,6 +190,7 @@ export const PatientFeedbackTab: React.FC<PatientFeedbackTabProps> = ({
                 onClick={() => {
                   setFeedbackSubmitted(false);
                   setFeedbackComments("");
+                  setFeedbackError(null);
                 }}
               >
                 Submit Additional Observation
@@ -217,6 +206,11 @@ export const PatientFeedbackTab: React.FC<PatientFeedbackTabProps> = ({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-6 text-xs">
+            {feedbackError && (
+              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800">
+                {feedbackError}
+              </p>
+            )}
             {/* Consultation Rating */}
             <div className="space-y-2">
               <label className="font-bold text-stone-800 uppercase tracking-wider text-[11px] block">
@@ -330,24 +324,6 @@ export const PatientFeedbackTab: React.FC<PatientFeedbackTabProps> = ({
               />
             </div>
 
-            {/* Google Review Permission Toggle */}
-            <label className="flex items-center gap-3 bg-stone-50 border border-stone-200 p-3.5 rounded-2xl cursor-pointer">
-              <input
-                type="checkbox"
-                checked={allowGoogleReview}
-                onChange={(e) => setAllowGoogleReview(e.target.checked)}
-                className="w-4 h-4 accent-emerald-600 rounded cursor-pointer"
-              />
-              <div className="text-xs">
-                <span className="font-bold text-stone-800 flex items-center gap-1.5">
-                  <span>🌟</span> Permit doctor to showcase as a Verified Google Review / Hospital Testimonial
-                </span>
-                <span className="text-[10px] text-stone-500 block mt-0.5">
-                  Doctor admin verifies feedback before showcasing on Google Maps and public hospital review board.
-                </span>
-              </div>
-            </label>
-
             {/* Immediate WhatsApp Emergency Option */}
             <div className="p-3 bg-stone-50 rounded-2xl border border-stone-200 flex flex-wrap items-center justify-between gap-3 text-stone-600">
               <span className="text-[11px]">
@@ -370,17 +346,10 @@ export const PatientFeedbackTab: React.FC<PatientFeedbackTabProps> = ({
                 type="submit"
                 variant="purple"
                 size="md"
-                isLoading={isSubmittingFeedback}
               >
-                {allowGoogleReview ? (
-                  <span className="flex items-center gap-1.5 font-bold">
-                    <span>🌟</span> Submit &amp; Post to Google Review →
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1.5 font-bold">
-                    <span>📨</span> Submit Consultation Feedback
-                  </span>
-                )}
+                <span className="flex items-center gap-1.5 font-bold">
+                  <span>📨</span> {USE_MOCK_DATA ? "Save Demo Feedback" : "Submit Private Feedback"}
+                </span>
               </Button>
             </div>
           </form>

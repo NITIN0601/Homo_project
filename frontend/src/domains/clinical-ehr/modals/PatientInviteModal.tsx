@@ -77,6 +77,20 @@ export const PatientInviteModal: React.FC<PatientInviteModalProps> = ({
       onClose={onClose}
       title={`✉️ Send ${facilityLabel} Portal Activation`}
       size="md"
+      footer={
+        !inviteUrl ? (
+          <Button type="button" variant="primary" isLoading={loading} onClick={handleGenerateInvite} className="py-2.5 rounded-xl text-xs font-bold">
+            Dispatch Customized {facilityLabel} Activation Link →
+          </Button>
+        ) : (
+          <>
+            <Button type="button" variant="primary" onClick={handleSendWhatsApp} className="bg-[#25D366] hover:bg-[#20bd5a] text-white border-transparent text-xs rounded-xl py-2.5">
+              <span>📱</span> Send on WhatsApp
+            </Button>
+            <Button type="button" variant="secondary" onClick={onClose} className="text-xs rounded-xl py-2.5">Done</Button>
+          </>
+        )
+      }
     >
       <div className="space-y-4">
         <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 text-xs space-y-1.5">
@@ -142,16 +156,6 @@ export const PatientInviteModal: React.FC<PatientInviteModalProps> = ({
               Generating an invitation creates a secure, 7-day token bound directly to {tenant.name}.
             </p>
 
-            <Button
-              type="button"
-              variant="primary"
-              fullWidth
-              isLoading={loading}
-              onClick={handleGenerateInvite}
-              className="py-2.5 rounded-xl text-xs font-bold"
-            >
-              Dispatch Customized {facilityLabel} Activation Link →
-            </Button>
           </div>
         ) : (
           <div className="space-y-4 pt-1 animate-fadeIn">
@@ -178,24 +182,6 @@ export const PatientInviteModal: React.FC<PatientInviteModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-2">
-              <Button
-                type="button"
-                variant="primary"
-                onClick={handleSendWhatsApp}
-                className="bg-[#25D366] hover:bg-[#20bd5a] text-white border-transparent text-xs rounded-xl py-2.5"
-              >
-                <span>📱</span> Send on WhatsApp
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={onClose}
-                className="text-xs rounded-xl py-2.5"
-              >
-                Done
-              </Button>
-            </div>
           </div>
         )}
       </div>

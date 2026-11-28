@@ -17,8 +17,10 @@ from services.data_store import save_whatsapp_config
 from services.email_service import send_appointment_confirmation
 from services.social_media_service import (
     get_hospital_social_config,
+    public_social_config,
     send_hospital_instagram_dm,
     send_hospital_whatsapp_message,
+    social_integration_status,
     update_hospital_social_config,
 )
 
@@ -85,7 +87,7 @@ async def get_social_profiles_endpoint(hospital_id: str):
     return {
         "status": "success",
         "hospital_id": hospital_id,
-        "socialMedia": config,
+        "socialMedia": public_social_config(config),
     }
 
 
@@ -96,12 +98,19 @@ async def update_social_profiles_endpoint(
     user: dict[str, Any] = Depends(require_admin_role),
 ):
     """Admin: Configures or updates hospital WhatsApp, Instagram, Facebook, and YouTube settings."""
+    assigned_hospital = user.get("hospital_id")
+    if user.get("role") != "super_admin" and (
+        not isinstance(assigned_hospital, str) or assigned_hospital.strip().lower() != hospital_id.strip().lower()
+    ):
+        raise HTTPException(status_code=403, detail="Admin is not assigned to this hospital.")
     try:
         updated = update_hospital_social_config(hospital_id, payload)
+        social = updated.get("socialMedia") or {}
         return {
             "status": "success",
             "message": f"Social media & messaging integrations updated for {updated.get('name')}.",
-            "socialMedia": updated.get("socialMedia"),
+            "socialMedia": public_social_config(social),
+            "integrationStatus": social_integration_status(social),
         }
     except ValueError as ve:
         raise HTTPException(status_code=404, detail=str(ve))

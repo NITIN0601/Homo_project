@@ -12,6 +12,7 @@ const PHONE_REGEX = /(\+?[0-9]{1,3}[-.\s]?)?(\(?\d{3}\)?[-.\s]?)?\d{3}[-.\s]?\d{
 const TOKEN_REGEX = /(bearer\s+[a-zA-Z0-9_\-\.]+|token=[a-zA-Z0-9_\-\.]+|key=[a-zA-Z0-9_\-\.]+|pwd=[a-zA-Z0-9_\-\.]+|password=[a-zA-Z0-9_\-\.]+)/gi;
 const CREDIT_CARD_REGEX = /\b(?:\d{4}[-\s]?){3}\d{4}\b/g;
 const SSN_REGEX = /\b\d{3}-\d{2}-\d{4}\b/g;
+const REQUEST_ID_REGEX = /^(?:[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}|req_[a-z0-9]{1,20}_[a-z0-9]{1,20})$/;
 
 /**
  * Strips all PHI and PII (credit cards, SSNs, tokens, emails, phone numbers) from strings.
@@ -118,11 +119,15 @@ export async function sendCrashReport(optionsOrError: CrashReportOptions | Error
   let errorName = "UnhandledException";
   let errorMessage = "Unknown runtime error";
   let stackTrace = "";
+  let requestId: string | undefined;
 
   if (options.error instanceof Error) {
     errorName = options.error.name || "Error";
     errorMessage = stripPhiPii(options.error.message || "");
     stackTrace = stripPhiPii(options.error.stack || "");
+    if ("requestId" in options.error && typeof options.error.requestId === "string" && REQUEST_ID_REGEX.test(options.error.requestId)) {
+      requestId = options.error.requestId;
+    }
   } else if (typeof options.error === "string") {
     errorMessage = stripPhiPii(options.error);
   }
@@ -142,6 +147,7 @@ export async function sendCrashReport(optionsOrError: CrashReportOptions | Error
 
   const payload = {
     incident_id: incidentId,
+    request_id: requestId,
     timestamp,
     error_name: errorName,
     error_message: errorMessage,
@@ -162,7 +168,7 @@ export async function sendCrashReport(optionsOrError: CrashReportOptions | Error
   } catch {}
 
   try {
-    const res = await fetch("/api/telemetry/report", {
+    const res = await fetch("/api/v1/telemetry/report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -176,8 +182,8 @@ export async function sendCrashReport(optionsOrError: CrashReportOptions | Error
     try {
       if (typeof navigator !== "undefined" && navigator.sendBeacon) {
         const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
-        navigator.sendBeacon("/api/telemetry/report", blob);
-        return { success: true, incidentId };
+        const queued = navigator.sendBeacon("/api/v1/telemetry/report", blob);
+        return { success: queued, incidentId };
       }
     } catch {}
   }

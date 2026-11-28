@@ -87,12 +87,6 @@ export const BACKEND = {
   BASE_URL: ENV.BACKEND_URL,
 } as const;
 
-// ─── Self-Hosted Supabase (Docker on Admin PC) ───────────────────────────────
-export const SUPABASE_CONFIG = {
-  URL: ENV.SUPABASE_URL,
-  ANON_KEY: ENV.SUPABASE_ANON_KEY,
-} as const;
-
 // ─── VoiceStudio (debpalash/VoiceStudio) Integration ───────────────────────────
 export const VOICE_STUDIO = {
   ENABLED: true,

@@ -1,7 +1,7 @@
 export * from "./AppointmentConfirmationBanner";
 export * from "./AppointmentSlotPicker";
 export * from "./AttendingDoctorCard";
-export * from "./BlockDateForm";
+export { BlockDateForm } from "../modals/BlockDateModal";
 export * from "./BlockedDateList";
 export * from "./BlockedDateRoster";
 export * from "./CalendarActiveSelectionBanner";

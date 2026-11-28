@@ -30,8 +30,9 @@ def record_crash_report(entry: dict[str, Any]) -> None:
         with _CRASH_WRITE_LOCK:
             with open(CRASH_LOG_FILE, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
-    except Exception as exc:
-        logger.error(f"Failed writing crash report: {exc}")
+    except (OSError, TypeError, ValueError) as exc:
+        logger.error("Failed writing crash report: %s", type(exc).__name__)
+        raise
 
 
 @router.post("/report", summary="Ingest sanitized zero-PHI/PII error crash report")
@@ -50,6 +51,7 @@ async def ingest_crash_report(payload: CrashReportPayload):
             {
                 "action": "CRASH_REPORT_INGESTED",
                 "incident_id": payload.incident_id,
+                "request_id": payload.request_id,
                 "error_name": payload.error_name,
                 "route": payload.route or payload.url,
                 "source": payload.source,
@@ -63,7 +65,7 @@ async def ingest_crash_report(payload: CrashReportPayload):
         return {
             "status": "recorded",
             "incident_id": payload.incident_id,
-            "message": "Crash report recorded safely without PHI/PII.",
+            "message": "Crash report recorded.",
         }
     except Exception as exc:
         logger.error(f"Failed ingesting crash report: {exc}")

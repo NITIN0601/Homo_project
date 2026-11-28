@@ -1,6 +1,16 @@
 import type { HospitalTenantConfig } from "@core/types/tenant";
 import { HOSPITAL_TENANTS, DEFAULT_HOSPITAL_TENANT } from "../../config/tenants";
 
+let selectedTenantId: string | undefined;
+
+export function setSelectedTenantId(id: string | undefined): void {
+  selectedTenantId = id;
+}
+
+export function getSelectedTenantId(): string | undefined {
+  return selectedTenantId;
+}
+
 export interface TenantResolutionContext {
   hostname?: string;
   queryParamTenant?: string;
@@ -8,12 +18,36 @@ export interface TenantResolutionContext {
   userAuthorizedHospitals?: string[];
 }
 
+export function resolveTenantFromConfigs(
+  tenants: HospitalTenantConfig[],
+  context: TenantResolutionContext,
+): HospitalTenantConfig | undefined {
+  const explicitTenantId = context.userActiveHospitalId || context.queryParamTenant;
+  if (explicitTenantId) {
+    const match = tenants.find((tenant) =>
+      tenant.id.toLowerCase() === explicitTenantId.toLowerCase() ||
+      tenant.slug.toLowerCase() === explicitTenantId.toLowerCase(),
+    );
+    if (match) return match;
+  }
+
+  const hostname = (context.hostname || "").toLowerCase().split(":")[0].replace(/\.$/, "");
+  if (!hostname) return undefined;
+  const exactDomainMatch = tenants.find((tenant) => tenant.domain?.toLowerCase() === hostname);
+  if (exactDomainMatch) return exactDomainMatch;
+  return tenants.find((tenant) =>
+    tenant.subdomains?.some((subdomain) =>
+      hostname === subdomain.toLowerCase() || hostname.startsWith(`${subdomain.toLowerCase()}.`),
+    ),
+  );
+}
+
 /**
  * Resolves active hospital tenant according to dual-resolution rules:
  * 0. Query Parameter: ?tenant=... or ?hospital=...
  * 1. Option B: Active User Context (if logged in and authorized)
  * 2. Option A: Domain / Subdomain matching from hostname
- * 3. Fallback: Default configured hospital tenant (Agastya Classical Homeopathy Clinic)
+ * 3. Fallback: Default configured general healthcare tenant
  */
 export function resolveActiveHospitalTenant(ctx?: TenantResolutionContext): HospitalTenantConfig {
   // ── 0. Query Parameter Override (?tenant=... or ?hospital=...) ───────────────
@@ -53,13 +87,12 @@ export function resolveActiveHospitalTenant(ctx?: TenantResolutionContext): Hosp
   }
 
   // ── 2. Option A: Domain / Subdomain Resolution ──────────────────────────────
-  const hostname = (ctx.hostname || (typeof window !== "undefined" ? window.location.hostname : "")).toLowerCase().split(":")[0];
+  const hostname = (ctx.hostname || (typeof window !== "undefined" ? window.location.hostname : "")).toLowerCase().split(":")[0].replace(/\.$/, "");
+  const tenants = Object.values(HOSPITAL_TENANTS) as HospitalTenantConfig[];
+  const exactDomainMatch = tenants.find((tenant) => tenant.domain?.toLowerCase() === hostname);
+  if (exactDomainMatch) return exactDomainMatch;
 
-  for (const tenant of Object.values(HOSPITAL_TENANTS) as HospitalTenantConfig[]) {
-    // Custom domain direct match
-    if (tenant.domain && hostname === tenant.domain.toLowerCase()) {
-      return tenant;
-    }
+  for (const tenant of tenants) {
     // Subdomain matching
     if (tenant.subdomains) {
       for (const sub of tenant.subdomains) {
@@ -68,14 +101,6 @@ export function resolveActiveHospitalTenant(ctx?: TenantResolutionContext): Hosp
         }
       }
     }
-  }
-
-  // Check fallback keyword in hostname
-  if (hostname.includes("apollo")) {
-    return HOSPITAL_TENANTS.apollo || DEFAULT_HOSPITAL_TENANT;
-  }
-  if (hostname.includes("agastya")) {
-    return HOSPITAL_TENANTS.agastya || DEFAULT_HOSPITAL_TENANT;
   }
 
   // ── 3. Fallback to default configured clinic tenant ─────────────────────────

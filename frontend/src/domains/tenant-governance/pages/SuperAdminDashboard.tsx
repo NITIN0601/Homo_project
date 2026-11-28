@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
-import { useApp, useRequireRole } from "@app/store";
+import React, { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import { useAuth, useNavigation, useRequireRole } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import {
   getAllHospitalTenants,
@@ -7,7 +7,8 @@ import {
   updateHospitalTenantInRegistry,
   deleteHospitalTenantFromRegistry,
 } from "../../../core/config/tenants";
-import type { HospitalTenantConfig, HospitalDoctor, HospitalFeatures } from "@core/types/tenant";
+import type { HospitalTenantConfig, HospitalDoctor, HospitalFeatures, AdminCustomizationPolicy } from "@core/types/tenant";
+import { USE_MOCK_DATA } from "../../../core/config";
 import { useToast } from "@shared/ui";
 import { Button } from "../../../shared/ui";
 import { DashboardErrorBoundary } from "../../../app/error";
@@ -26,16 +27,36 @@ export const SuperAdminDashboard: React.FC = () => {
   // Enforce Super Admin RBAC boundary
   useRequireRole("super_admin");
 
-  const { state, navigateTo } = useApp();
-  const { tenant, setTenantId } = useTenant();
+  const { authUser } = useAuth();
+  const { navigateTo } = useNavigation();
+  const { tenant, setTenantId, updateTenant } = useTenant();
   const toast = useToast();
+  const { error: showError } = toast;
 
-  const [tenantsList, setTenantsList] = useState<HospitalTenantConfig[]>(() => getAllHospitalTenants());
+  const [tenantsList, setTenantsList] = useState<HospitalTenantConfig[]>(() => USE_MOCK_DATA ? getAllHospitalTenants() : []);
+  const [loadingTenants, setLoadingTenants] = useState(!USE_MOCK_DATA);
+  const [tenantLoadError, setTenantLoadError] = useState<string | null>(null);
+  const [dataMode, setDataMode] = useState<"frontend-mock" | "backend-mock" | "backend" | "loading" | "unknown">(
+    USE_MOCK_DATA ? "frontend-mock" : "loading"
+  );
+  const [previewTenantId, setPreviewTenantId] = useState<string | null>(null);
   const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
   const [editingHospital, setEditingHospital] = useState<HospitalTenantConfig | null>(null);
   const [editingDoctorHospital, setEditingDoctorHospital] = useState<HospitalTenantConfig | null>(null);
   const [managingTenant, setManagingTenant] = useState<HospitalTenantConfig | null>(null);
   const [onboardedResult, setOnboardedResult] = useState<OnboardSuccessResult | null>(null);
+  const featureRequest = useRef(0);
+
+  useEffect(() => {
+    if (USE_MOCK_DATA) return;
+    let active = true;
+    api.platform.getEnvironmentStatus().then((status) => {
+      if (active) setDataMode(typeof status.use_mock_data !== "boolean" ? "unknown" : status.use_mock_data ? "backend-mock" : "backend");
+    }).catch(() => {
+      if (active) setDataMode("unknown");
+    });
+    return () => { active = false; };
+  }, []);
 
   // Sync with tenant registry events across browser tabs/components
   const refreshTenants = useCallback(() => {
@@ -43,7 +64,7 @@ export const SuperAdminDashboard: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !USE_MOCK_DATA) return;
     window.addEventListener("tenant_registry_updated", refreshTenants);
     window.addEventListener("storage", refreshTenants);
     return () => {
@@ -54,23 +75,29 @@ export const SuperAdminDashboard: React.FC = () => {
 
   // Synchronize server-registered hospitals into frontend registry on initial mount
   useEffect(() => {
+    if (USE_MOCK_DATA) return;
     let mounted = true;
     api.platform
       .listHospitals()
       .then((hospitals) => {
-        if (!mounted || !Array.isArray(hospitals) || hospitals.length === 0) return;
-        hospitals.forEach((h: any) => {
-          if (h && h.id) {
-            registerHospitalTenant(h);
-          }
-        });
-        setTenantsList(getAllHospitalTenants());
+        if (!mounted) return;
+        hospitals.forEach(registerHospitalTenant);
+        setTenantsList(hospitals);
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (mounted) {
+          const message = error instanceof Error ? error.message : "Could not load partners.";
+          setTenantLoadError(message);
+          showError(message);
+        }
+      })
+      .finally(() => {
+        if (mounted) setLoadingTenants(false);
+      });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [showError]);
 
   const handleDeleteHospital = async (targetTenant: HospitalTenantConfig) => {
     if (targetTenant.id === "default") {
@@ -82,14 +109,18 @@ export const SuperAdminDashboard: React.FC = () => {
     );
     if (!confirmed) return;
 
-    try {
-      await api.platform.deleteHospital(targetTenant.id);
-    } catch (err: any) {
-      console.warn("Backend delete error:", err);
+    if (!USE_MOCK_DATA) {
+      try {
+        await api.platform.deleteHospital(targetTenant.id);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not deactivate the hospital.");
+        return;
+      }
     }
 
     deleteHospitalTenantFromRegistry(targetTenant.id);
     setTenantsList((prev) => prev.filter((t) => t.id !== targetTenant.id));
+    if (previewTenantId === targetTenant.id) setPreviewTenantId(null);
     if (tenant.id === targetTenant.id) {
       setTenantId("default");
     }
@@ -98,38 +129,63 @@ export const SuperAdminDashboard: React.FC = () => {
 
   const handleSwitchTenant = (targetTenant: HospitalTenantConfig) => {
     setTenantId(targetTenant.id);
+    setPreviewTenantId(targetTenant.id);
     toast.success(`Active hospital switched to ${targetTenant.name}`);
   };
 
   const handlePreviewAsPatient = (targetTenant: HospitalTenantConfig) => {
     setTenantId(targetTenant.id);
+    setPreviewTenantId(targetTenant.id);
     navigateTo("home");
   };
 
   const handlePreviewAsDoctor = (targetTenant: HospitalTenantConfig) => {
     setTenantId(targetTenant.id);
+    setPreviewTenantId(targetTenant.id);
     navigateTo("admin-dashboard");
   };
 
-  const handleSaveFeatures = async (updatedFeatures: HospitalFeatures) => {
+  const handleOpenFeatures = async (target: HospitalTenantConfig) => {
+    const request = ++featureRequest.current;
+    try {
+      const current = USE_MOCK_DATA ? target : await api.platform.getHospital(target.id);
+      if (request !== featureRequest.current) return;
+      if (!current.features || typeof current.features !== "object") {
+        throw new Error(`Feature settings are missing for '${target.name}'.`);
+      }
+      setManagingTenant(current);
+    } catch (error) {
+      if (request === featureRequest.current) {
+        toast.error(error instanceof Error ? error.message : "Could not load feature settings.");
+      }
+    }
+  };
+
+  const handleSaveFeatures = async (updatedFeatures: HospitalFeatures, policy: AdminCustomizationPolicy) => {
     if (!managingTenant) return;
 
-    try {
-      await api.platform.updateHospitalFeatures(managingTenant.id, updatedFeatures as any);
-    } catch {
-      // Offline / local fallback
+    const changedFeatures: Partial<HospitalFeatures> = {};
+    for (const key of Object.keys(updatedFeatures) as (keyof HospitalFeatures)[]) {
+      if (updatedFeatures[key] !== (managingTenant.featureLimits?.[key] ?? managingTenant.features[key])) {
+        changedFeatures[key] = updatedFeatures[key];
+      }
     }
+    const saved = !USE_MOCK_DATA
+      ? await api.platform.updateHospitalFeatures(managingTenant.id, changedFeatures, policy)
+      : { features: changedFeatures, adminCustomization: policy };
 
     const updatedTenant: HospitalTenantConfig = {
       ...managingTenant,
-      features: updatedFeatures,
+      features: { ...managingTenant.features, ...saved.features },
+      featureLimits: updatedFeatures,
+      adminCustomization: saved.adminCustomization ?? policy,
     };
 
     updateHospitalTenantInRegistry(updatedTenant);
     setTenantsList((prev) => prev.map((t) => (t.id === managingTenant.id ? updatedTenant : t)));
 
     if (tenant.id === managingTenant.id) {
-      setTenantId(managingTenant.id);
+      updateTenant(updatedTenant);
     }
 
     toast.success(`Layout & functionality permissions updated for '${managingTenant.name}'!`);
@@ -141,36 +197,20 @@ export const SuperAdminDashboard: React.FC = () => {
     doctorConfig: HospitalDoctor,
     featuresConfig: HospitalFeatures
   ) => {
-    try {
-      await api.platform.updateHospital(updatedTenant.id, {
-        name: updatedTenant.name,
-        short_name: updatedTenant.shortName,
-        facility_type: updatedTenant.facilityType || "hospital",
-        tagline: updatedTenant.tagline,
-        phone: updatedTenant.contact.phone,
-        email: updatedTenant.contact.email,
-        street: updatedTenant.contact.address.street,
-        city: updatedTenant.contact.address.city,
-        primary_color: updatedTenant.branding.primaryColor,
-        accent_color: updatedTenant.branding.accentColor,
-        logo_url: updatedTenant.branding.logoUrl,
-        banner_url: updatedTenant.branding.bannerUrl,
-        about_hospital_text: updatedTenant.branding.aboutHospitalText,
-        legal: updatedTenant.legal,
-        terms_conditions_text: updatedTenant.legal?.termsConditionsText,
-        privacy_policy_text: updatedTenant.legal?.privacyPolicyText,
-        emergency_notice: updatedTenant.legal?.emergencyNotice,
-        features: featuresConfig,
-        doctor: doctorConfig,
+    if (!USE_MOCK_DATA) {
+      const { id, ...updates } = updatedTenant;
+      await api.platform.updateHospital(id, {
+          ...updates,
+          features: featuresConfig,
+          featureLimits: featuresConfig,
+          doctor: doctorConfig,
       });
-    } catch (err: any) {
-      console.warn("Backend update dispatch error, using local fallback:", err);
     }
 
     updateHospitalTenantInRegistry(updatedTenant);
-    setTenantsList(getAllHospitalTenants());
+    setTenantsList((prev) => prev.map((t) => t.id === updatedTenant.id ? updatedTenant : t));
     if (tenant.id === updatedTenant.id) {
-      setTenantId(updatedTenant.id);
+      updateTenant(updatedTenant);
     }
     setEditingHospital(null);
     toast.success(`Hospital '${updatedTenant.name}' details updated successfully!`);
@@ -181,7 +221,7 @@ export const SuperAdminDashboard: React.FC = () => {
     doctorId: string,
     updatedDoctor: HospitalDoctor
   ) => {
-    try {
+    if (!USE_MOCK_DATA) {
       await api.platform.updateDoctor(hospitalId, doctorId, {
         name: updatedDoctor.name,
         title: updatedDoctor.title,
@@ -194,15 +234,15 @@ export const SuperAdminDashboard: React.FC = () => {
         specialties: updatedDoctor.specialties,
         aboutText: updatedDoctor.aboutText,
         sharingPreferences: updatedDoctor.sharingPreferences,
+        availability: updatedDoctor.availability,
+        calendarId: updatedDoctor.calendarId,
       });
-    } catch (err: any) {
-      console.warn("Backend doctor update error, using local fallback:", err);
     }
 
     const existing = tenantsList.find((h) => h.id === hospitalId);
     if (existing) {
       const isLead =
-        !existing.doctor.id ||
+        !existing.doctor?.id ||
         existing.doctor.id === doctorId ||
         existing.doctor.email === updatedDoctor.email;
 
@@ -217,7 +257,7 @@ export const SuperAdminDashboard: React.FC = () => {
       };
 
       updateHospitalTenantInRegistry(updatedTenant);
-      setTenantsList(getAllHospitalTenants());
+      setTenantsList((prev) => prev.map((t) => t.id === hospitalId ? updatedTenant : t));
       if (tenant.id === hospitalId) {
         setTenantId(hospitalId);
       }
@@ -231,20 +271,34 @@ export const SuperAdminDashboard: React.FC = () => {
     doctorConfig: HospitalDoctor,
     featuresConfig: HospitalFeatures
   ) => {
-    let inviteUrl = `${window.location.origin}/join?token=inv_${newTenant.id}_doc`;
-    let emailDelivery: any = { status: "simulated" };
+    let inviteUrl = USE_MOCK_DATA ? `${window.location.origin}/join?token=inv_${newTenant.id}_doc` : "";
+    let emailDelivery: { status?: string } | undefined = USE_MOCK_DATA ? { status: "simulated" } : undefined;
+    let provisionedDoctor = doctorConfig;
 
-    try {
+    if (!USE_MOCK_DATA) {
       const onboardPayload = {
         id: newTenant.id,
         name: newTenant.name,
         short_name: newTenant.shortName,
         facility_type: newTenant.facilityType || "hospital",
         tagline: newTenant.tagline,
+        domain: newTenant.domain || "",
         phone: newTenant.contact.phone,
         email: newTenant.contact.email,
+        google_review_url: newTenant.contact.googleReviewUrl || "",
+        google_place_id: newTenant.contact.googlePlaceId || "",
         street: newTenant.contact.address.street,
         city: newTenant.contact.address.city,
+        state: newTenant.contact.address.state,
+        country: newTenant.contact.address.country,
+        pincode: newTenant.contact.address.pincode,
+        currency: newTenant.currency,
+        currency_symbol: newTenant.currencySymbol,
+        timezone: newTenant.hours?.timezone,
+        morning_hours: newTenant.hours?.morningDisplay,
+        evening_hours: newTenant.hours?.eveningDisplay,
+        available_days: newTenant.hours?.availableDays,
+        sunday_policy: newTenant.hours?.sundayPolicy,
         primary_color: newTenant.branding.primaryColor,
         accent_color: newTenant.branding.accentColor,
         logo_url: newTenant.branding.logoUrl || "/generic-hospital-logo.svg",
@@ -255,6 +309,7 @@ export const SuperAdminDashboard: React.FC = () => {
         privacy_policy_text: newTenant.legal?.privacyPolicyText,
         emergency_notice: newTenant.legal?.emergencyNotice,
         features: featuresConfig,
+        admin_customization: newTenant.adminCustomization,
         doctor_name: doctorConfig.name,
         doctor_title: doctorConfig.title,
         doctor_email: doctorConfig.email || newTenant.contact.email,
@@ -264,29 +319,30 @@ export const SuperAdminDashboard: React.FC = () => {
         doctor_experience_years: doctorConfig.experienceYears,
         doctor_specialties: doctorConfig.specialties,
         doctor_bio: doctorConfig.aboutText,
+        doctor_consultation_fee: doctorConfig.consultationFee,
       };
 
       const res = await api.platform.onboardHospital(onboardPayload);
-      if (res && res.invite_url) {
-        inviteUrl = res.invite_url;
-        emailDelivery = res.email_delivery;
+      inviteUrl = res.invite_url || "";
+      emailDelivery = res.email_delivery || undefined;
+      if (typeof res.doctor?.id === "string") {
+        provisionedDoctor = { ...doctorConfig, id: res.doctor.id };
       }
-    } catch (err: any) {
-      console.warn("Backend onboarding dispatch error, using local fallback:", err);
     }
 
-    registerHospitalTenant(newTenant);
-    setTenantsList((prev) => [...prev, newTenant]);
+    const savedTenant = { ...newTenant, doctor: provisionedDoctor, doctors: [provisionedDoctor] };
+    registerHospitalTenant(savedTenant);
+    setTenantsList((prev) => [...prev, savedTenant]);
     setIsOnboardingModalOpen(false);
 
     setOnboardedResult({
-      hospital: newTenant,
-      doctor: doctorConfig,
+      hospital: savedTenant,
+      doctor: provisionedDoctor,
       inviteUrl,
       emailDelivery,
     });
 
-    toast.success(`Hospital '${newTenant.name}' onboarded! Doctor credentials dispatched.`);
+    toast.success(`Hospital '${newTenant.name}' onboarding was submitted. Check the invitation delivery status.`);
   };
 
   const existingSlugs = useMemo(() => {
@@ -294,14 +350,15 @@ export const SuperAdminDashboard: React.FC = () => {
   }, [tenantsList]);
 
   const stats = useMemo(() => {
+    const preview = tenantsList.find((item) => item.id === previewTenantId);
     return {
       totalHospitals: tenantsList.length,
-      totalDoctors: tenantsList.reduce((acc, t) => acc + (t.doctors?.length || 1), 0),
-      activeTenantName: tenant.name,
-      activeTenantId: tenant.id,
-      superAdminEmail: state.authUser?.email || "superadmin@platform.ehr",
+      totalDoctors: tenantsList.reduce((acc, t) => acc + (t.doctors?.length || (t.doctor ? 1 : 0)), 0),
+      activeTenantName: preview?.name,
+      activeTenantId: preview?.id,
+      superAdminEmail: authUser?.email || "superadmin@platform.ehr",
     };
-  }, [tenantsList, tenant.name, tenant.id, state.authUser]);
+  }, [tenantsList, previewTenantId, authUser]);
 
   return (
     <DashboardErrorBoundary dashboardName="Super Admin Console">
@@ -316,7 +373,7 @@ export const SuperAdminDashboard: React.FC = () => {
             Super Administrator Console
           </h1>
           <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
-            Provision new hospitals, assign verified doctors with Google 1-Click login credentials, and manage what functionalities doctors and patients can access.
+            Configure hospitals, lead doctor profiles, and available functionalities.
           </p>
           <div className="text-xs text-indigo-300 font-mono flex items-center gap-2">
             <span>Signed in as:</span>
@@ -336,44 +393,55 @@ export const SuperAdminDashboard: React.FC = () => {
           >
             <span>➕ Onboard New Hospital</span>
           </Button>
-          <Button
-            onClick={() => navigateTo("admin-dashboard")}
-            variant="secondary"
-            size="md"
-            className="cursor-pointer bg-white/10 hover:bg-white/20 text-white border-white/20"
-          >
-            <span>🩺 Doctor Portal →</span>
-          </Button>
         </div>
       </div>
 
       {/* ── Platform KPI Stats ─────────────────────────────────────────────── */}
+      <p role="status" className="text-xs font-semibold text-stone-600">
+        {dataMode === "frontend-mock" ? "Frontend mock mode enabled. Use synthetic data only."
+          : dataMode === "backend-mock" ? "Backend mock mode enabled. Use synthetic data only."
+          : dataMode === "backend" ? "Backend mock mode is disabled."
+          : dataMode === "loading" ? "Checking backend data mode..."
+          : "Backend data mode could not be verified."}
+      </p>
       <PlatformStatsBar stats={stats} />
+
+      <section aria-labelledby="partner-billing-heading" className="rounded-2xl border border-stone-200 bg-white p-4">
+        <h2 id="partner-billing-heading" className="text-sm font-extrabold text-stone-900">Partner subscriptions and usage</h2>
+        <p className="mt-1 text-xs text-stone-600">Subscription billing and assigned-user counts are not available yet. Enabled module counts are shown on each partner card.</p>
+      </section>
 
       {/* ── Hospital Facilities Roster ──────────────────────────────────────── */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-extrabold text-stone-900">Hospital Facilities &amp; White-Label Tenants</h2>
+            <h2 className="text-lg font-extrabold text-stone-900">Enrolled Partners</h2>
             <p className="text-xs text-stone-500">
-              Each facility possesses customized doctor credentials, branding palettes, and managed functionality permissions.
+              Select a partner name to manage its services and admin permissions.
             </p>
           </div>
           <span className="text-xs font-bold text-stone-400 font-mono">
-            {tenantsList.length} hospitals registered
+            {tenantsList.length} partners registered
           </span>
         </div>
 
+        {loadingTenants ? (
+          <p role="status" className="text-sm text-stone-500">Loading partners...</p>
+        ) : tenantLoadError ? (
+          <p role="alert" className="text-sm text-rose-700">Could not load partners. {tenantLoadError}</p>
+        ) : tenantsList.length === 0 ? (
+          <p className="text-sm text-stone-500">No partners enrolled yet.</p>
+        ) : null}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {tenantsList.map((h) => (
             <HospitalCard
               key={h.id}
               hospital={h}
-              isActive={h.id === tenant.id}
+              isActive={h.id === previewTenantId}
               onSwitch={handleSwitchTenant}
               onEditHospital={(target) => setEditingHospital(target)}
               onEditDoctor={(target) => setEditingDoctorHospital(target)}
-              onOpenFeatures={(target) => setManagingTenant(target)}
+              onOpenFeatures={handleOpenFeatures}
               onPreviewPatient={handlePreviewAsPatient}
               onPreviewDoctor={handlePreviewAsDoctor}
               onDeleteHospital={handleDeleteHospital}
@@ -412,6 +480,17 @@ export const SuperAdminDashboard: React.FC = () => {
         onClose={() => setEditingDoctorHospital(null)}
         hospital={editingDoctorHospital}
         onSaveDoctor={handleSaveDoctorEdit}
+        onCreateDoctor={async (hospitalId, doctor) => {
+          await api.platform.createDoctor({ hospital_id: hospitalId, name: doctor.name, title: doctor.title,
+            email: doctor.email, phone: doctor.phone, qualifications: doctor.qualifications,
+            experience_years: doctor.experienceYears, reg_no: doctor.regNo,
+            consultation_fee: doctor.consultationFee, specialties: doctor.specialties,
+            availability: doctor.availability, calendar_id: doctor.calendarId });
+          const updated = await api.platform.getHospital(hospitalId);
+          updateHospitalTenantInRegistry(updated);
+          setTenantsList((previous) => previous.map((existing) => existing.id === hospitalId ? updated : existing));
+          if (tenant.id === hospitalId) setTenantId(hospitalId);
+        }}
       />
 
       <OnboardSuccessDialog

@@ -4,8 +4,6 @@ import React, {
   useReducer,
   useCallback,
   useMemo,
-  useEffect,
-  useRef,
   type ReactNode,
 } from "react";
 import type {
@@ -26,7 +24,8 @@ import type {
   ConsultationInvoice,
   ConsultationInvoiceStatus,
 } from "@core/types";
-import { STORAGE_KEYS } from "../../core/config";
+import { USE_MOCK_DATA } from "../../core/config";
+import { useTenant } from "../../core/tenancy/branding/ThemeProvider";
 import {
   MEDICINE_CATALOGUE,
   MOCK_ACCOUNTS,
@@ -46,14 +45,18 @@ export {
 import {
   normalizeTimeToSlot,
   normalizeDateAlias,
-  getUserTimezone,
-  getHospitalTimeInfo,
-  getMappedSessionHours,
   type UserTimezoneInfo,
   type HospitalTimeInfo,
   type MappedSessionHours,
 } from "../../core/timezone";
-import { formatDateISO } from "../../shared/utils/format";
+import { getSelectedTenantId } from "../../core/tenancy/identity/tenantResolver";
+import type { BlockDateTimeConfig } from "../../domains/scheduling/modals/BlockDateModal";
+import {
+  useAppDataSync,
+  useAppRouteSync,
+  useAppSessionSync,
+  useAppTimezone,
+} from "./useAppLifecycle";
 
 // ─── Re-exports from modular router and reducer subsystems ───────────────────
 export * from "../router/routeParser";
@@ -65,13 +68,9 @@ export * from "../../domains/clinical-ehr/model/clinicalStore";
 export * from "../router/NavigationContext";
 export * from "../../domains/scheduling/model/schedulingStore";
 
-import {
-  parseRouteFromLocation,
-  syncUrlWithState,
-} from "../router/routeParser";
 import { INITIAL_STATE } from "./appInitialState";
 import { appReducer } from "./appReducer";
-import { broadcastSessionEvent, subscribeToSessionEvents, type SessionSyncMessage } from "../../core/security/sessionSync";
+import { broadcastSessionEvent } from "../../core/security/sessionSync";
 
 // Domain Slice Contexts
 import { AuthContext, type AuthContextValue } from "../../domains/iam-auth/model/AuthContext";
@@ -106,26 +105,28 @@ export interface AppContextValue {
   addVisitSummary:    (patientId: string, visit: VisitSummaryRecord) => void;
   updatePatientMedicalFile: (patientId: string, updates: Partial<PatientMedicalFile>) => void;
   updateInventory:    (item: InventoryItem) => void;
+  replaceInventory:   (inventory: InventoryItem[]) => void;
   setAdminTab:        (tab: AdminTab) => void;
   blockDate:          (
     date: string,
     reason: string,
     type?: "ooo" | "holiday" | "leave",
-    timeConfig?: { allDay?: boolean; startTime?: string; endTime?: string; slots?: string[] }
-  ) => void;
+    timeConfig?: BlockDateTimeConfig
+  ) => Promise<void>;
   blockDateRange:     (
     startDate: string,
     endDate: string,
     reason: string,
     type?: "ooo" | "holiday" | "leave",
-    timeConfig?: { allDay?: boolean; startTime?: string; endTime?: string; slots?: string[] }
-  ) => void;
-  unblockDate:        (idOrDate?: string, date?: string) => void;
-  updateBlockedDate:  (target: { id?: string; date?: string }, updates: Partial<BlockedCalendarDate>) => void;
+    timeConfig?: BlockDateTimeConfig
+  ) => Promise<void>;
+  unblockDate:        (idOrDate?: string, date?: string) => Promise<void>;
+  updateBlockedDate:  (target: { id?: string; date?: string }, updates: Partial<BlockedCalendarDate>) => Promise<void>;
   isDateBlocked:      (date: string) => BlockedCalendarDate | undefined;
   isSlotBlocked:      (date: string, slot24: string) => BlockedCalendarDate | undefined;
   getBlockedEntriesForDate: (date: string) => BlockedCalendarDate[];
-  bookAppointment:    (apt: BookedAppointment) => void;
+  bookAppointment:    (apt: BookedAppointment) => Promise<BookedAppointment>;
+  recordAppointment:  (apt: BookedAppointment) => void;
   cancelAppointment:  (id: string) => void;
   updateAppointmentStatus: (id: string, status: BookedAppointment["status"]) => void;
   getBookedSlotsForDate: (dateYMD: string) => string[];
@@ -155,6 +156,7 @@ export const AppContext = createContext<AppContextValue | null>(null);
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const { hasSelectedTenant } = useTenant();
   const [state, dispatch] = useReducer(appReducer, INITIAL_STATE);
 
   const cartTotalItems  = useMemo(() => state.cart.reduce((s, c) => s + c.quantity, 0), [state.cart]);
@@ -181,6 +183,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     broadcastSessionEvent({ type: "AUTH_LOGIN", role: p.role });
   }, []);
   const logout = useCallback(() => {
+    void api.auth.logout().catch(() => {
+      console.error("Could not revoke the server session; local session was cleared.");
+    });
     dispatch({ type: "LOGOUT" });
     broadcastSessionEvent({ type: "AUTH_LOGOUT" });
   }, []);
@@ -193,6 +198,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addSavedCard       = useCallback((card: SavedCard)    => dispatch({ type: "ADD_SAVED_CARD",     payload: card  }), []);
 
   const addVisitSummary = useCallback((patientId: string, visit: VisitSummaryRecord) => {
+    if (!USE_MOCK_DATA) {
+      throw new Error("Recording clinical visits is unavailable until patient and hospital access is configured.");
+    }
     dispatch({ type: "ADD_VISIT_SUMMARY", payload: { patientId, visit } });
     fetch("/api/visit-summaries", {
       method: "POST",
@@ -203,147 +211,83 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updatePatientMedicalFile = useCallback((patientId: string, updates: Partial<PatientMedicalFile>) => {
     dispatch({ type: "UPDATE_PATIENT_MEDICAL_FILE", payload: { patientId, updates } });
-    if (updates.patientName && stateRef.current.authUser?.id === patientId) {
+    if (updates.patientName && state.authUser?.id === patientId) {
       dispatch({ type: "UPDATE_USER_PROFILE", payload: { name: updates.patientName } });
     }
-  }, []);
+  }, [state.authUser?.id]);
 
   const updateInventory    = useCallback((item: InventoryItem) => dispatch({ type: "UPDATE_INVENTORY", payload: item }), []);
+  const replaceInventory   = useCallback((inventory: InventoryItem[]) => dispatch({ type: "SET_INVENTORY", payload: inventory }), []);
 
-  const blockDate = useCallback((
-    date: string,
-    reason: string,
-    type: "ooo" | "holiday" | "leave" = "ooo",
-    timeConfig?: { allDay?: boolean; startTime?: string; endTime?: string; slots?: string[] }
-  ) => {
-    const isAllDay = timeConfig?.allDay !== false;
-    const item: BlockedCalendarDate = {
-      id: `blk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      date,
-      reason,
-      type,
-      createdAt: formatDateISO(),
-      allDay: isAllDay,
-      startTime: !isAllDay ? timeConfig?.startTime : undefined,
-      endTime: !isAllDay ? timeConfig?.endTime : undefined,
-      slots: !isAllDay ? timeConfig?.slots : undefined,
-    };
-    dispatch({ type: "BLOCK_DATE", payload: item });
-
-    // Sync to file-backed cross-port API
-    const updated = isAllDay
-      ? [...state.blockedDates.filter((b) => b.date !== date), item]
-      : [...state.blockedDates.filter((b) => b.id !== item.id && !(b.date === date && b.allDay !== false && !b.startTime)), item];
-    updated.sort((a, b) => a.date.localeCompare(b.date));
-    fetch("/api/blocked-dates", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updated),
-    }).catch(() => {});
-  }, [state.blockedDates]);
-
-  const blockDateRange = useCallback((
+  const blockDateRange = useCallback(async (
     startDate: string,
     endDate: string,
     reason: string,
     type: "ooo" | "holiday" | "leave" = "ooo",
-    timeConfig?: { allDay?: boolean; startTime?: string; endTime?: string; slots?: string[] }
+    timeConfig?: BlockDateTimeConfig
   ) => {
-    if (!startDate) return;
-    const [sY, sM, sD] = startDate.split("-").map(Number);
-    const endStr = endDate && endDate >= startDate ? endDate : startDate;
-    const [eY, eM, eD] = endStr.split("-").map(Number);
-
-    const cur = new Date(sY, sM - 1, sD, 12, 0, 0);
-    const end = new Date(eY, eM - 1, eD, 12, 0, 0);
+    const cur = new Date(`${startDate}T00:00:00Z`);
+    const endStr = endDate || startDate;
+    const end = new Date(`${endStr}T00:00:00Z`);
+    if (!Number.isFinite(cur.getTime()) || !Number.isFinite(end.getTime())
+      || cur.toISOString().slice(0, 10) !== startDate || end.toISOString().slice(0, 10) !== endStr || end < cur) {
+      throw new Error("Choose a valid start date and an end date on or after it.");
+    }
+    const hospitalId = timeConfig?.hospitalId || getSelectedTenantId();
+    if (!hospitalId) throw new Error("Select a hospital or clinic before blocking a calendar.");
 
     const datesToBlock: string[] = [];
     while (cur <= end) {
-      const y = cur.getFullYear();
-      const m = String(cur.getMonth() + 1).padStart(2, "0");
-      const d = String(cur.getDate()).padStart(2, "0");
-      datesToBlock.push(`${y}-${m}-${d}`);
-      cur.setDate(cur.getDate() + 1);
+      datesToBlock.push(cur.toISOString().slice(0, 10));
+      cur.setUTCDate(cur.getUTCDate() + 1);
     }
 
     const isAllDay = timeConfig?.allDay !== false;
-    const newItems: BlockedCalendarDate[] = datesToBlock.map((date, idx) => ({
-      id: `blk-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+    const newItems: BlockedCalendarDate[] = datesToBlock.map((date) => ({
+      id: `blk-${crypto.randomUUID()}`,
+      hospitalId,
+      doctorId: timeConfig?.doctorId || undefined,
       date,
       reason,
       type,
-      createdAt: formatDateISO(),
+      createdAt: new Date().toISOString(),
       allDay: isAllDay,
       startTime: !isAllDay ? timeConfig?.startTime : undefined,
       endTime: !isAllDay ? timeConfig?.endTime : undefined,
       slots: !isAllDay ? timeConfig?.slots : undefined,
     }));
 
-    dispatch({ type: "BLOCK_DATE_RANGE", payload: newItems });
+    const saved = await api.calendar.saveBlockedDates(newItems);
+    dispatch({ type: "SET_BLOCKED_DATES", payload: saved });
+  }, []);
 
-    const dateSet = new Set(datesToBlock);
-    const existingFiltered = isAllDay
-      ? state.blockedDates.filter((b) => !dateSet.has(b.date))
-      : state.blockedDates.filter((b) => !(dateSet.has(b.date) && b.allDay !== false));
+  const blockDate = useCallback((
+    date: string, reason: string, type: "ooo" | "holiday" | "leave" = "ooo", timeConfig?: BlockDateTimeConfig
+  ) => blockDateRange(date, date, reason, type, timeConfig), [blockDateRange]);
 
-    const updated = [...existingFiltered, ...newItems].sort((a, b) => a.date.localeCompare(b.date));
-
-    fetch("/api/blocked-dates", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updated),
-    }).catch(() => {});
-  }, [state.blockedDates]);
-
-  const unblockDate = useCallback((idOrDate?: string, date?: string) => {
-    if (!idOrDate && !date) return;
+  const unblockDate = useCallback(async (idOrDate?: string, date?: string) => {
     const isIdDateString = typeof idOrDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(idOrDate);
     const targetId = isIdDateString ? undefined : idOrDate;
     const targetDate = date || (isIdDateString ? idOrDate : undefined);
 
-    dispatch({
-      type: "UNBLOCK_DATE",
-      payload: { id: targetId, date: targetDate },
-    });
+    const matches = state.blockedDates.filter((b) => targetId ? b.id === targetId : b.date === targetDate);
+    if (matches.length !== 1) throw new Error("Select a specific calendar block to remove.");
+    const saved = await api.calendar.deleteBlockedDate(matches[0].id);
+    dispatch({ type: "SET_BLOCKED_DATES", payload: saved });
+  }, [state.blockedDates]);
 
-    const updated = stateRef.current.blockedDates.filter((b) => {
-      if (targetId && b.id === targetId) return false;
-      if (targetDate && b.date === targetDate) {
-        if (targetId && b.id && b.id !== targetId) return true;
-        return false;
-      }
-      if (idOrDate && (b.id === idOrDate || b.date === idOrDate)) return false;
-      return true;
-    });
-
-    try {
-      localStorage.setItem(STORAGE_KEYS.BLOCKED_DATES, JSON.stringify(updated));
-    } catch {}
-
-    api.calendar.saveBlockedDates(updated).catch(() => {});
-  }, []);
-
-  const updateBlockedDate = useCallback((
+  const updateBlockedDate = useCallback(async (
     target: { id?: string; date?: string },
     updates: Partial<BlockedCalendarDate>
   ) => {
-    dispatch({ type: "UPDATE_BLOCKED_DATE", payload: { ...target, updates } });
-
-    const updated = stateRef.current.blockedDates.map((b) => {
-      const matchesId = target.id && b.id === target.id;
-      const matchesDate = !target.id && target.date && b.date === target.date;
-      if (matchesId || matchesDate) {
-        return { ...b, ...updates };
-      }
-      return b;
+    const matches = state.blockedDates.filter((b) => target.id ? b.id === target.id : b.date === target.date);
+    if (matches.length !== 1) throw new Error("Select a specific calendar notice to edit.");
+    const block = matches[0];
+    const saved = await api.calendar.updateBlockedDate(block.id, {
+      reason: updates.reason ?? block.reason, type: updates.type ?? block.type,
     });
-
-    try {
-      localStorage.setItem(STORAGE_KEYS.BLOCKED_DATES, JSON.stringify(updated));
-    } catch {}
-
-    api.calendar.saveBlockedDates(updated).catch(() => {});
-  }, []);
+    dispatch({ type: "SET_BLOCKED_DATES", payload: saved });
+  }, [state.blockedDates]);
 
   const isDateBlocked = useCallback((date: string): BlockedCalendarDate | undefined => {
     return state.blockedDates.find((b) => b.date === date && b.allDay !== false);
@@ -368,13 +312,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return undefined;
   }, [state.blockedDates]);
 
-  const bookAppointment = useCallback((apt: BookedAppointment) => {
+  const bookAppointment = useCallback(async (apt: BookedAppointment) => {
+    const saved = await api.appointments.save(apt);
+    dispatch({ type: "BOOK_APPOINTMENT", payload: saved });
+    return saved;
+  }, []);
+  const recordAppointment = useCallback((apt: BookedAppointment) => {
     dispatch({ type: "BOOK_APPOINTMENT", payload: apt });
-    fetch("/api/appointments", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(apt),
-    }).catch(() => {});
   }, []);
 
   const cancelAppointment = useCallback((id: string) => {
@@ -386,13 +330,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }).catch(() => {});
   }, []);
 
-  const updateAppointmentStatus = useCallback((id: string, status: BookedAppointment["status"]) => {
+  const updateAppointmentStatus = useCallback(async (id: string, status: BookedAppointment["status"]) => {
+    await api.appointments.updateStatus(id, status);
     dispatch({ type: "UPDATE_APPOINTMENT_STATUS", payload: { id, status } });
-    fetch(`/api/appointments/${id}/status`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    }).catch(() => {});
   }, []);
 
   const getBookedSlotsForDate = useCallback((dateYMD: string): string[] => {
@@ -491,247 +431,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }).catch(() => {});
   }, []);
 
-  // Synchronize cross-tab and cross-port state (real-time sync between Admin 5174 and Patient 5173)
-  const stateRef = useRef(state);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
-
-  useEffect(() => {
-    // 1. Same-port cross-tab sync via StorageEvent
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEYS.BLOCKED_DATES && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          dispatch({ type: "SET_BLOCKED_DATES", payload: parsed });
-        } catch {}
-      }
-      if (e.key === STORAGE_KEYS.APPOINTMENTS && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (Array.isArray(parsed)) {
-            dispatch({ type: "SET_APPOINTMENTS", payload: parsed });
-          }
-        } catch {}
-      }
-      if (e.key === STORAGE_KEYS.CONSULTATION_INVOICES && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (Array.isArray(parsed)) {
-            dispatch({ type: "SET_CONSULTATION_INVOICES", payload: parsed });
-          }
-        } catch {}
-      }
-      if ((e.key === "ehr_visit_summaries" || e.key === "agastya_visit_summaries") && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          dispatch({ type: "SET_VISIT_SUMMARIES", payload: parsed });
-        } catch {}
-      }
-    };
-    window.addEventListener("storage", onStorage);
-
-    // 2. Cross-port polling & Server-Sent Events (SSE)
-    let isSubscribed = true;
-    let pollTimer: number | null = null;
-
-    const syncFromServer = async () => {
-      // Pause syncing when document/tab is hidden to prevent DDoS on backend (HIPAA/Performance)
-      if (typeof document !== "undefined" && document.hidden) return;
-
-      try {
-        const resDates = await fetch("/api/blocked-dates");
-        if (resDates.ok && isSubscribed) {
-          const data = await resDates.json();
-          if (Array.isArray(data)) {
-            const currentDates = stateRef.current.blockedDates.map((b) => `${b.id || ""}_${b.date}_${b.reason}_${b.type}_${b.startTime || ""}_${b.endTime || ""}`).sort().join("|");
-            const serverDates = data.map((b: BlockedCalendarDate) => `${b.id || ""}_${b.date}_${b.reason}_${b.type || "ooo"}_${b.startTime || ""}_${b.endTime || ""}`).sort().join("|");
-            if (currentDates !== serverDates) {
-              dispatch({ type: "SET_BLOCKED_DATES", payload: data });
-            }
-          }
-        }
-      } catch {}
-
-      try {
-        const resApts = await fetch("/api/appointments");
-        if (resApts.ok && isSubscribed) {
-          const data = await resApts.json();
-          if (Array.isArray(data)) {
-            const currentApts = stateRef.current.appointments.map((a) => `${a.id}_${a.status}_${a.date}_${a.time}`).sort().join("|");
-            const serverApts = data.map((a: BookedAppointment) => `${a.id}_${a.status}_${a.date}_${a.time}`).sort().join("|");
-            if (currentApts !== serverApts) {
-              dispatch({ type: "SET_APPOINTMENTS", payload: data });
-            }
-          }
-        }
-      } catch {}
-
-      try {
-        const resInvoices = await fetch("/api/consultation-invoices");
-        if (resInvoices.ok && isSubscribed) {
-          const data = await resInvoices.json();
-          if (Array.isArray(data)) {
-            const currentStr = JSON.stringify(stateRef.current.consultationInvoices);
-            const serverStr = JSON.stringify(data);
-            if (currentStr !== serverStr) {
-              dispatch({ type: "SET_CONSULTATION_INVOICES", payload: data });
-            }
-          }
-        }
-      } catch {}
-
-      try {
-        const resVisits = await fetch("/api/visit-summaries");
-        if (resVisits.ok && isSubscribed) {
-          const data = await resVisits.json();
-          if (data && typeof data === "object") {
-            const currentStr = JSON.stringify(stateRef.current.visitSummaries);
-            const serverStr = JSON.stringify(data);
-            if (currentStr !== serverStr) {
-              dispatch({ type: "SET_VISIT_SUMMARIES", payload: data });
-            }
-          }
-        }
-      } catch {}
-    };
-
-    // Initial sync
-    syncFromServer();
-
-    // Schedule jittered background polling (15-20s interval with random jitter)
-    const scheduleNextPoll = () => {
-      if (!isSubscribed) return;
-      const jitterMs = 15000 + Math.floor(Math.random() * 5000);
-      pollTimer = window.setTimeout(async () => {
-        await syncFromServer();
-        scheduleNextPoll();
-      }, jitterMs);
-    };
-    scheduleNextPoll();
-
-    const onFocus = () => syncFromServer();
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        syncFromServer();
-      }
-    };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibility);
-
-    // Optional SSE EventSource listener for real-time pushed alerts (Fix 29)
-    let sseSource: EventSource | null = null;
-    if (typeof window !== "undefined" && "EventSource" in window) {
-      try {
-        sseSource = new EventSource("/api/events/stream");
-        sseSource.onmessage = (e) => {
-          try {
-            const payload = JSON.parse(e.data);
-            if (payload?.type === "APPOINTMENT_UPDATED") {
-              syncFromServer();
-            }
-          } catch {}
-        };
-      } catch {}
-    }
-
-    return () => {
-      isSubscribed = false;
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (pollTimer) clearTimeout(pollTimer);
-      if (sseSource) sseSource.close();
-    };
-  }, []);
-
-  // ── Multi-Tab Security & Session Sync (BroadcastChannel + Fallback) ─────────
-  useEffect(() => {
-    const handleTenantSwitch = () => {
-      dispatch({ type: "RESET_CLINICAL_STATE" });
-    };
-
-    window.addEventListener("hospital_tenant_switched", handleTenantSwitch);
-
-    const unsubscribe = subscribeToSessionEvents((msg: SessionSyncMessage) => {
-      if (msg.type === "AUTH_LOGOUT") {
-        dispatch({ type: "LOGOUT" });
-      } else if (msg.type === "AUTH_LOGIN") {
-        try {
-          const stored = localStorage.getItem(STORAGE_KEYS.AUTH_PROFILE);
-          if (stored) {
-            dispatch({ type: "LOGIN", payload: JSON.parse(stored) });
-          }
-        } catch {}
-      } else if (msg.type === "TENANT_SWITCH") {
-        dispatch({ type: "RESET_CLINICAL_STATE" });
-      }
-    });
-
-    return () => {
-      window.removeEventListener("hospital_tenant_switched", handleTenantSwitch);
-      unsubscribe();
-    };
-  }, []);
-
-  // ── Synchronize Browser URL (<tab_name>) with activePage and adminTab ─────────
-  useEffect(() => {
-    syncUrlWithState(state.activePage, state.adminTab, false);
-  }, [state.activePage, state.adminTab]);
-
-  // ── Initial Canonical URL & Browser Back/Forward (popstate) Support ───────────
-  useEffect(() => {
-    syncUrlWithState(state.activePage, state.adminTab, true);
-
-    const handlePopState = () => {
-      const route = parseRouteFromLocation();
-      if (route) {
-        if (route.page === "admin-dashboard" && route.adminTab) {
-          dispatch({ type: "SET_ADMIN_TAB", payload: route.adminTab });
-        } else {
-          dispatch({ type: "SET_PAGE", payload: route.page });
-        }
-      }
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, []);
-
-  const [clockTick, setClockTick] = React.useState(0);
-
-  // Automated IP & Geo-Location Detection (Zero user configuration)
-  useEffect(() => {
-    api.geo.detect().then((geo) => {
-      if (geo?.timezone && geo.timezone !== state.userTimezone) {
-        dispatch({ type: "SET_USER_TIMEZONE", payload: geo.timezone });
-      }
-    }).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setClockTick((c) => c + 1);
-    }, 60000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const hospitalTimeInfo = useMemo(() => {
-    void clockTick;
-    return getHospitalTimeInfo();
-  }, [clockTick]);
-
-  const userTzInfo = useMemo(() => {
-    void clockTick;
-    return getUserTimezone(state.userTimezone);
-  }, [state.userTimezone, clockTick]);
-
-  const setUserTimezone = useCallback((tz: string) => {
-    dispatch({ type: "SET_USER_TIMEZONE", payload: tz });
-  }, []);
-
-  const sessionHours = useMemo(
-    () => getMappedSessionHours(undefined, state.userTimezone),
-    [state.userTimezone]
+  useAppDataSync(state, dispatch, USE_MOCK_DATA || hasSelectedTenant);
+  useAppSessionSync(dispatch);
+  useAppRouteSync(state, dispatch);
+  const { userTzInfo, hospitalTimeInfo, sessionHours, setUserTimezone } = useAppTimezone(
+    state.userTimezone,
+    dispatch,
   );
 
   // ── Domain Slice Memoized Values ─────────────────────────────────────────────
@@ -795,6 +500,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     isSlotBlocked,
     getBlockedEntriesForDate,
     bookAppointment,
+    recordAppointment,
     cancelAppointment,
     updateAppointmentStatus,
     getBookedSlotsForDate,
@@ -804,7 +510,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     userTzInfo, hospitalTimeInfo, sessionHours, blockDate, blockDateRange,
     unblockDate, updateBlockedDate, isDateBlocked, isSlotBlocked,
     getBlockedEntriesForDate, bookAppointment, cancelAppointment,
-    updateAppointmentStatus, getBookedSlotsForDate, isSlotBooked,
+    updateAppointmentStatus, recordAppointment, getBookedSlotsForDate, isSlotBooked,
   ]);
 
   const clinicalValue = useMemo<ClinicalContextValue>(() => ({
@@ -814,6 +520,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     addVisitSummary,
     updatePatientMedicalFile,
     updateInventory,
+    replaceInventory,
     postConsultationInvoice,
     submitConsultationPayment,
     confirmConsultationPayment,
@@ -822,7 +529,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     updateInvoiceStatus,
   }), [
     state.visitSummaries, state.inventory, state.consultationInvoices,
-    addVisitSummary, updatePatientMedicalFile, updateInventory,
+    addVisitSummary, updatePatientMedicalFile, updateInventory, replaceInventory,
     postConsultationInvoice, submitConsultationPayment,
     confirmConsultationPayment, updateInvoiceTransactionRef,
     payConsultationInvoice, updateInvoiceStatus,
@@ -853,6 +560,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     addVisitSummary,
     updatePatientMedicalFile,
     updateInventory,
+    replaceInventory,
     setAdminTab,
     blockDate,
     blockDateRange,
@@ -862,6 +570,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     isSlotBlocked,
     getBlockedEntriesForDate,
     bookAppointment,
+    recordAppointment,
     cancelAppointment,
     updateAppointmentStatus,
     getBookedSlotsForDate,
@@ -883,10 +592,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     addToCart, removeFromCart, updateQty, clearCart,
     login, logout, openAuthModal, closeAuthModal,
     placeOrder, openTrackingModal, closeTrackingModal, toggleOrdersModal, addSavedCard,
-    addVisitSummary, updatePatientMedicalFile, updateInventory, setAdminTab,
+    addVisitSummary, updatePatientMedicalFile, updateInventory, replaceInventory, setAdminTab,
     blockDate, blockDateRange, unblockDate, updateBlockedDate, isDateBlocked,
     isSlotBlocked, getBlockedEntriesForDate, bookAppointment, cancelAppointment,
-    updateAppointmentStatus, getBookedSlotsForDate, isSlotBooked,
+    updateAppointmentStatus, recordAppointment, getBookedSlotsForDate, isSlotBooked,
     setUserTimezone, userTzInfo, hospitalTimeInfo, sessionHours,
     postConsultationInvoice, submitConsultationPayment, confirmConsultationPayment,
     updateInvoiceTransactionRef, payConsultationInvoice, updateInvoiceStatus,

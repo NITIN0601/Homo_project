@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useApp } from "@app/store";
+import { useAuth, useScheduling } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import { Button, Badge } from "../../../shared/ui";
 import { THEME_GRADIENTS } from "../../../core/config";
@@ -15,7 +15,8 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
   payload,
   onReset,
 }) => {
-  const { state, dispatch, userTzInfo } = useApp();
+  const { authUser, login } = useAuth();
+  const { userTzInfo } = useScheduling();
   const { tenant } = useTenant();
   const [resending, setResending] = useState(false);
   const [resentSuccess, setResentSuccess] = useState(false);
@@ -26,7 +27,7 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
   const isOverseas = !userTzInfo.isHospitalTimezone;
 
   const hospitalName = tenant.name || "General Healthcare Hospital";
-  const doctorDisplayName = payload.doctorName || tenant.doctor?.name || "Consulting Doctor";
+  const doctorDisplayName = payload.status === "Pending" ? "Reception assignment pending" : payload.doctorName || "Consulting Doctor";
   const hospitalShortLocation = tenant.contact.address.city
     ? `${tenant.contact.address.city}, ${tenant.contact.address.state}`
     : "Hospital Center";
@@ -53,9 +54,10 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
         phone: payload.patientDetails.phone,
         password: claimPassword,
         role: "patient",
+        hospital_id: tenant.id,
       });
       if (res && res.profile) {
-        dispatch({ type: "LOGIN", payload: res.profile });
+        login(res.profile);
         setClaimed(true);
       }
     } catch (err: any) {
@@ -76,7 +78,7 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
         hospital_id: tenant.id || "default",
       });
       if (res && res.profile) {
-        dispatch({ type: "LOGIN", payload: res.profile });
+        login(res.profile);
         setClaimed(true);
       }
     } catch (err: any) {
@@ -119,9 +121,9 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
           ✅
         </div>
         <div>
-          <h2 className="font-extrabold text-xl leading-tight">Appointment Confirmed!</h2>
+          <h2 className="font-extrabold text-xl leading-tight">{payload.status === "Pending" ? "Slot Reserved — Reception Assignment Pending" : "Appointment Confirmed!"}</h2>
           <p className="text-emerald-100 text-xs mt-1">
-            Official confirmation &amp; GCal invite generated for <strong>{payload.patientDetails.email}</strong>
+            Booking saved for <strong>{payload.patientDetails.email}</strong>. {payload.calendarDelivery || "Check calendar invitation details with reception."}
           </p>
         </div>
       </div>
@@ -134,18 +136,18 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
               <span>✉️</span> Confirmation Email Status
             </span>
             <Badge variant="success" size="sm">
-              Sent &amp; Delivered
+              {payload.emailDelivery || "Check with reception"}
             </Badge>
           </div>
 
           {/* Email Preview Card */}
           <div className="bg-white rounded-xl p-3.5 border border-emerald-100 text-xs text-stone-700 space-y-1.5 font-sans">
             <p className="font-bold text-stone-900">
-              Subject: <span className="text-emerald-800">Appointment Booking Confirmed — {tenant.shortName || hospitalName}</span>
+              Subject: <span className="text-emerald-800">Appointment {payload.status === "Pending" ? "Reserved" : "Confirmed"} — {tenant.shortName || hospitalName}</span>
             </p>
             <p className="text-stone-600 text-[11px] leading-relaxed">
               Dear <strong>{payload.patientDetails.name}</strong>,<br />
-              Your consultation with <strong>{doctorDisplayName}</strong> is scheduled for <strong>{formattedAppointmentTime}</strong> at <strong>{hospitalShortLocation}</strong>. A Google Calendar invite (.ics) has been dispatched to {payload.patientDetails.email}.
+              Your slot is reserved for <strong>{formattedAppointmentTime}</strong> at <strong>{hospitalShortLocation}</strong>. Physician: <strong>{doctorDisplayName}</strong>.
             </p>
           </div>
 
@@ -196,7 +198,7 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
         </div>
 
         {/* Guest Mode: Progressive Account Activation Card */}
-        {!state.authUser && (
+        {!authUser && (
           <div className="bg-emerald-50/90 border border-emerald-200 rounded-2xl p-4 space-y-3 animate-fadeIn">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">

@@ -1,5 +1,12 @@
 import React, { useState, useMemo } from "react";
-import { useApp, useRequireRole, MEDICINE_CATALOGUE } from "../store/AppContext";
+import {
+  useClinical,
+  useAuth,
+  useNavigation,
+  useRequireRole,
+  useScheduling,
+  MEDICINE_CATALOGUE,
+} from "../store";
 import { useTenant } from "../../core/tenancy/branding/ThemeProvider";
 import { Button } from "../../shared/ui";
 import { DashboardErrorBoundary } from "../error/DashboardErrorBoundary";
@@ -23,36 +30,59 @@ import { DispensaryInventoryTab } from "../../domains/dispensary-pharmacy/pages/
 import { DispatchesTab } from "../../domains/dispensary-pharmacy/pages/DispatchesTab";
 import { CalendarTab } from "../../domains/scheduling/pages/CalendarTab";
 import { CustomizationTab } from "../../domains/tenant-governance/pages/CustomizationTab";
+import { TeamManagementTab } from "./TeamManagementTab";
 import { AdminModalOrchestrator } from "./AdminModalOrchestrator";
 import { useAdminModals } from "./useAdminModals";
 import { useRequisitionBatch } from "../../domains/dispensary-pharmacy/hooks/useRequisitionBatch";
 import type { DoctorTodoItem } from "./adminTypes";
+import { UpdateDoctorModal } from "../../domains/tenant-governance/modals/UpdateDoctorModal";
+import { updateHospitalTenantInRegistry } from "../../core/config/tenants";
+import type { HospitalDoctor } from "@core/types/tenant";
 
 export const AdminDashboard: React.FC = () => {
   // Enforce RBAC security boundary — throws RbacAccessError if role !== 'admin'
   useRequireRole("admin");
 
   const {
-    state,
-    dispatch,
+    visitSummaries,
+    inventory,
+    consultationInvoices,
     addVisitSummary,
     updateInventory,
-    setAdminTab,
+    replaceInventory,
+    postConsultationInvoice,
+    confirmConsultationPayment,
+    updateInvoiceTransactionRef,
+    updateInvoiceStatus,
+  } = useClinical();
+  const {
+    blockedDates,
+    appointments,
     blockDate,
     blockDateRange,
     unblockDate,
     updateBlockedDate,
     updateAppointmentStatus,
     bookAppointment,
+    recordAppointment,
     cancelAppointment,
-    postConsultationInvoice,
-    confirmConsultationPayment,
-    updateInvoiceTransactionRef,
-    updateInvoiceStatus,
-  } = useApp();
-
-  const { visitSummaries, inventory, adminTab, blockedDates, appointments, consultationInvoices } = state;
-  const { tenant } = useTenant();
+  } = useScheduling();
+  const { adminTab, setAdminTab } = useNavigation();
+  const { authUser } = useAuth();
+  const { tenant, setTenantId } = useTenant();
+  const [managingDoctors, setManagingDoctors] = useState(false);
+  const refreshRoster = async () => {
+    const updated = await api.platform.getHospital(tenant.id);
+    updateHospitalTenantInRegistry(updated);
+    setTenantId(updated.id);
+  };
+  const addDoctor = async (hospitalId: string, doctor: HospitalDoctor) => {
+    await api.platform.createDoctor({ hospital_id: hospitalId, name: doctor.name, title: doctor.title,
+      email: doctor.email, phone: doctor.phone, qualifications: doctor.qualifications,
+      reg_no: doctor.regNo, experience_years: doctor.experienceYears, specialties: doctor.specialties,
+      consultation_fee: doctor.consultationFee, availability: doctor.availability, calendar_id: doctor.calendarId });
+    await refreshRoster();
+  };
   const hospitalTime = useHospitalClock(tenant.hours?.timezone, tenant.locale);
 
   // Active Tab synchronized with AppContext (URL query param support)
@@ -91,7 +121,7 @@ export const AdminDashboard: React.FC = () => {
   const modals = useAdminModals();
 
   // ── Patients & Clinical Media State ──────────────────────────────────────────
-  const [patientMedia, setPatientMedia] = useState<PatientClinicalMedia[]>(INITIAL_PATIENT_MEDIA);
+  const [patientMedia, setPatientMedia] = useState<PatientClinicalMedia[]>(USE_MOCK_DATA ? INITIAL_PATIENT_MEDIA : []);
   const [expandedPatientIds, setExpandedPatientIds] = useState<Set<string>>(() => new Set(["usr-001"]));
 
   // Sorted registered patient list (dynamically aggregated from live appointments, visit summaries, and accounts)
@@ -104,7 +134,7 @@ export const AdminDashboard: React.FC = () => {
         .forEach((p) => map.set(p.id, p));
     }
     // Include patients with active clinical files
-    Object.entries(state.visitSummaries).forEach(([pid, file]) => {
+    Object.entries(visitSummaries).forEach(([pid, file]) => {
       if (!map.has(pid)) {
         map.set(pid, {
           id: pid,
@@ -118,7 +148,7 @@ export const AdminDashboard: React.FC = () => {
       }
     });
     // Include patients with appointments
-    state.appointments.forEach((apt) => {
+    appointments.forEach((apt) => {
       if (apt.patientId && !map.has(apt.patientId)) {
         map.set(apt.patientId, {
           id: apt.patientId,
@@ -132,7 +162,7 @@ export const AdminDashboard: React.FC = () => {
       }
     });
     return Array.from(map.values()).sort((a, b) => a.id.localeCompare(b.id));
-  }, [state.visitSummaries, state.appointments]);
+  }, [visitSummaries, appointments]);
 
   // ── Doctor's To-Do List State ────────────────────────────────────────────────
   const [todoList, setTodoList] = useState<DoctorTodoItem[]>([...DEFAULT_DOCTOR_TODOS]);
@@ -160,6 +190,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Button variant="secondary" size="sm" onClick={() => setManagingDoctors(true)}>Manage doctors</Button>
             <Button
               variant="primary"
               size="sm"
@@ -251,6 +282,7 @@ export const AdminDashboard: React.FC = () => {
             appointments={appointments}
             todayYMD={hospitalTime.todayYMD}
             onStatusChange={updateAppointmentStatus}
+            onDoctorAssigned={recordAppointment}
             onOpenBookingModal={() => modals.setIsBookingModalOpen(true)}
             onOpenCancelModal={(id) => modals.setCancellingAppointmentId(id)}
             onOpenUploadPrescription={modals.openUploadForPatient}
@@ -276,8 +308,8 @@ export const AdminDashboard: React.FC = () => {
                 } else {
                   next.add(id);
                   auditService.logAction("VIEWED_PATIENT_CHART", {
-                    actorId: state.authUser?.id,
-                    actorRole: state.authUser?.role,
+                    actorId: authUser?.id,
+                    actorRole: authUser?.role,
                     targetPatientId: id,
                   });
                 }
@@ -287,8 +319,8 @@ export const AdminDashboard: React.FC = () => {
             onExpandAll={() => {
               setExpandedPatientIds(new Set(patientList.map((p) => p.id)));
               auditService.logAction("EXPAND_ALL_PATIENTS", {
-                actorId: state.authUser?.id,
-                actorRole: state.authUser?.role,
+                actorId: authUser?.id,
+                actorRole: authUser?.role,
                 details: { totalPatients: patientList.length },
               });
             }}
@@ -342,7 +374,7 @@ export const AdminDashboard: React.FC = () => {
 
         {activeTab === "calendar" && (
           <CalendarTab
-            blockedDates={blockedDates as any}
+            blockedDates={blockedDates}
             onBlockDate={(d, r, t, tc) => blockDate(d, r, t, tc)}
             onBlockDateRange={(s, e, r, t, tc) => blockDateRange(s, e, r, t, tc)}
             onUnblockDate={(id, date) => unblockDate(id, date)}
@@ -351,30 +383,23 @@ export const AdminDashboard: React.FC = () => {
         )}
 
         {activeTab === "customization" && <CustomizationTab />}
+        {activeTab === "team" && <TeamManagementTab hospitalId={tenant.id} />}
       </DashboardErrorBoundary>
 
       {/* ── MODAL ORCHESTRATION LAYER ── */}
+      <UpdateDoctorModal isOpen={managingDoctors} onClose={() => setManagingDoctors(false)} hospital={tenant}
+        onCreateDoctor={addDoctor} onSaveDoctor={async (hospitalId, doctorId, doctor) => {
+          const { id: _id, ...fields } = doctor;
+          await api.platform.updateDoctor(hospitalId, doctorId, fields);
+          await refreshRoster();
+        }} />
       <AdminModalOrchestrator
         isBookingModalOpen={modals.isBookingModalOpen}
         onCloseBookingModal={() => modals.setIsBookingModalOpen(false)}
         onBookAppointment={async (apt) => {
-          bookAppointment(apt);
+          await bookAppointment(apt);
           setBookingSuccessMsg(`✓ Booked ${apt.type} for ${apt.patientName} on ${apt.date} at ${apt.time}`);
           setTimeout(() => setBookingSuccessMsg(null), 4000);
-          try {
-            await api.appointments.book({
-              user_email: apt.patientEmail || "patient@example.com",
-              user_name: apt.patientName,
-              start_time: `${apt.date}T${apt.time}:00`,
-              end_time: `${apt.date}T${apt.time}:30`,
-              description: apt.chiefReason,
-            });
-          } catch (err) {
-            sendCrashReport(err instanceof Error ? err : new Error(String(err)));
-            if (import.meta.env.DEV) {
-              console.warn("Backend sync notice for admin booking:", err);
-            }
-          }
         }}
 
         cancellingAppointmentId={modals.cancellingAppointmentId}
@@ -502,7 +527,7 @@ export const AdminDashboard: React.FC = () => {
         onCloseExcelSyncModal={() => modals.setIsExcelSyncModalOpen(false)}
         inventory={inventory}
         onSyncInventory={(updatedInventory) => {
-          dispatch({ type: "SET_INVENTORY", payload: updatedInventory });
+          replaceInventory(updatedInventory);
         }}
 
         voiceStudioPatient={modals.voiceStudioPatient}

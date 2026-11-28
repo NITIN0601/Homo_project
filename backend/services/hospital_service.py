@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from core.config import settings
+from core.google_review_links import validate_google_review_url
+from core.tenant_domains import normalize_tenant_domain, validate_tenant_host_availability
 from services.data_store import load_json, save_json
 
 logger = logging.getLogger("hospital_service")
@@ -31,44 +33,45 @@ def list_hospitals(active_only: bool = True) -> list[dict[str, Any]]:
 
 def get_hospital(hospital_id: str | None = None) -> dict[str, Any]:
     """
-    Retrieves hospital entity by ID or slug.
-    If hospital_id is omitted or not found, falls back to the configured DEFAULT_HOSPITAL_ID
-    or the first active hospital in the registry.
+    Retrieves an active hospital by ID, slug, domain, or subdomain.
+    Unknown and inactive tenants never resolve to another hospital.
     """
     hospitals = get_all_hospitals()
-    if not hospitals:
-        return _fallback_hospital()
-
     target_id = (hospital_id or getattr(settings, "DEFAULT_HOSPITAL_ID", "default")).strip().lower()
+    if not hospitals:
+        if settings.USE_MOCK_DATA and target_id == "default":
+            return _fallback_hospital()
+        raise ValueError("Hospital not found.")
 
-    # Match by exact id or slug
     for h in hospitals:
-        if h.get("id", "").lower() == target_id or h.get("slug", "").lower() == target_id:
+        if str(h.get("id", "")).lower() == target_id or str(h.get("slug", "")).lower() == target_id:
+            if not h.get("isActive", True):
+                raise ValueError("Hospital is inactive.")
             return h
 
-    # Match by domain or subdomains
     for h in hospitals:
-        if (h.get("domain") or "").lower() == target_id:
+        if not h.get("isActive", True):
+            continue
+        if str(h.get("domain") or "").lower() == target_id:
             return h
-        if target_id in [(sub or "").lower() for sub in (h.get("subdomains") or [])]:
+        if target_id in [str(sub or "").lower() for sub in (h.get("subdomains") or [])]:
             return h
 
-    # Fallback to first active hospital or the first available
-    active = [h for h in hospitals if h.get("isActive", True)]
-    return active[0] if active else hospitals[0]
+    raise ValueError("Hospital not found.")
 
 
 def get_hospital_by_domain(domain: str) -> dict[str, Any] | None:
     """Finds hospital associated with a custom domain or host subdomain."""
     if not domain:
         return None
-    clean_domain = domain.strip().lower().split(":")[0]
-    for h in get_all_hospitals():
-        h_domain = (h.get("domain") or "").lower()
-        if h_domain == clean_domain:
+    clean_domain = domain.strip().lower().split(":")[0].rstrip(".")
+    hospitals = [h for h in get_all_hospitals() if h.get("isActive", True)]
+    for h in hospitals:
+        if (h.get("domain") or "").lower().rstrip(".") == clean_domain:
             return h
+    for h in hospitals:
         for sub in h.get("subdomains") or []:
-            if f"{sub}." in clean_domain or clean_domain == str(sub).lower():
+            if clean_domain.split(".", 1)[0] == str(sub).lower():
                 return h
     return None
 
@@ -125,6 +128,9 @@ def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
     if any(h.get("id", "").lower() == h_id for h in hospitals):
         raise ValueError(f"Hospital with id '{h_id}' already exists.")
 
+    domain = normalize_tenant_domain(data.get("domain"))
+    validate_tenant_host_availability(h_id, domain, hospitals)
+
     default_features = {
         "enableECommerce": True,
         "enableVoiceStudio": True,
@@ -144,8 +150,8 @@ def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
         "facilityType": data.get("facility_type") or data.get("facilityType") or "hospital",
         "shortName": data.get("short_name") or data.get("name", "New Hospital"),
         "tagline": data.get("tagline", "Quality patient-first healthcare"),
-        "domain": data.get("domain", f"{h_id}.org"),
-        "subdomains": [h_id, "hospital", "clinic", "ehr"],
+        "domain": domain,
+        "subdomains": [h_id],
         "currency": data.get("currency") or "INR",
         "currencySymbol": data.get("currencySymbol") or "₹",
         "hours": data.get("hours"),
@@ -163,8 +169,11 @@ def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
                 "street": data.get("street", "123 Healthcare Way"),
                 "city": data.get("city", "Bengaluru"),
                 "state": data.get("state", "Karnataka"),
+                "pincode": data.get("pincode", ""),
                 "country": data.get("country", "India"),
             },
+            "googleReviewUrl": validate_google_review_url(data.get("google_review_url")),
+            "googlePlaceId": (data.get("google_place_id") or "").strip(),
         },
         "branding": {
             "primaryColor": data.get("primary_color", "#0d9488"),
@@ -173,6 +182,7 @@ def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
             "neutralBg": "#fafaf9",
             "cardRadius": "1.25rem",
             "buttonRadius": "0.75rem",
+            "fontSans": '"Inter", sans-serif',
             "logoUrl": data.get("logo_url") or data.get("logoUrl") or "/generic-hospital-logo.svg",
             "bannerUrl": data.get("banner_url") or data.get("bannerUrl") or "/assets/banner.jpg",
             "aboutHospitalText": data.get("about_hospital_text")
@@ -180,6 +190,8 @@ def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
             or f"{data.get('name', 'Hospital')} provides comprehensive patient care.",
         },
         "features": {**default_features, **(data.get("features") or {})},
+        "featureLimits": data.get("featureLimits") or {**default_features, **(data.get("features") or {})},
+        "adminCustomization": data.get("adminCustomization") or {"enabled": False, "sections": [], "features": []},
         "deployment": data.get("deployment") or {
             "backendUrl": data.get("backend_url", ""),
             "frontendUrl": data.get("frontend_url", ""),
@@ -317,7 +329,10 @@ def update_hospital_customization(hospital_id: str, updates: dict[str, Any]) -> 
                 hospital[field] = updates[field]
 
     if "contact" in updates and isinstance(updates["contact"], dict):
-        hospital["contact"] = {**(hospital.get("contact") or {}), **updates["contact"]}
+        contact_updates = dict(updates["contact"])
+        if "googleReviewUrl" in contact_updates:
+            contact_updates["googleReviewUrl"] = validate_google_review_url(contact_updates["googleReviewUrl"])
+        hospital["contact"] = {**(hospital.get("contact") or {}), **contact_updates}
 
     if "branding" in updates and isinstance(updates["branding"], dict):
         hospital["branding"] = {**(hospital.get("branding") or {}), **updates["branding"]}

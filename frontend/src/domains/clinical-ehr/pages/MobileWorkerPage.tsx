@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { useApp } from "@app/store";
+import { useNavigation } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import { BACKEND, USE_MOCK_DATA, HOSPITAL } from "../../../core/config";
 import { formatDateISO, splitFullName, combineFullName } from "../../../shared/utils/format";
@@ -14,7 +14,7 @@ import { validateClinicalFile } from "../../../shared/utils/fileValidation";
 import { auditService } from "../../../core/observability";
 
 export const MobileWorkerPage: React.FC = () => {
-  const { navigateTo } = useApp();
+  const { navigateTo } = useNavigation();
   const { tenant } = useTenant();
 
   const [activeTab, setActiveTab] = useState<"camera" | "ai-scribe" | "records">("camera");

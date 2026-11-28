@@ -30,6 +30,13 @@ export const PATIENT_NAV_ITEMS: readonly NavItemConfig[] = [
     ariaLabel: "Navigate to About Us",
   },
   {
+    id: "google-reviews",
+    label: "Google Reviews",
+    shortLabel: "Reviews",
+    emoji: "⭐",
+    ariaLabel: "Navigate to Google reviews",
+  },
+  {
     id: "appointments",
     label: "Book Appointment",
     shortLabel: "Book Appt.",

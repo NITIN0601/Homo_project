@@ -9,7 +9,6 @@ import { ALL_TIME_SLOTS } from "../../../core/config/hospital";
 import {
   getHospitalTimeInfo,
   getUserTimezone,
-  normalizeSlotToTime,
   normalizeTimeToSlot,
   getTimeOfDayPeriod,
   getTimeOfDayEmoji,
@@ -154,6 +153,15 @@ export function resolveOperationalSlots(
   hoursConfig?: HospitalHoursConfig,
   doctorAvailability?: DoctorAvailability
 ): readonly string[] {
+  const { morningSlots, eveningSlots } = resolveSessionSlots(hoursConfig, doctorAvailability);
+  const combined = [...morningSlots, ...eveningSlots];
+  return combined.length > 0 ? combined : ALL_TIME_SLOTS;
+}
+
+export function resolveSessionSlots(
+  hoursConfig?: HospitalHoursConfig,
+  doctorAvailability?: DoctorAvailability
+) {
   const stepMinutes = hoursConfig?.consultationSlotMinutes || 30;
 
   // Resolve Morning Range
@@ -170,8 +178,7 @@ export function resolveOperationalSlots(
     ? generateSlotsBetween(eveningParsed.startSlot, eveningParsed.endSlot, stepMinutes)
     : ["17:30", "18:00", "18:30", "19:00", "19:30"];
 
-  const combined = [...morningSlots, ...eveningSlots];
-  return combined.length > 0 ? combined : ALL_TIME_SLOTS;
+  return { morningSlots, eveningSlots };
 }
 
 /**
@@ -209,7 +216,9 @@ export function getHospitalDateOperatingStatus(
   bookedSlots: string[] = [],
   blockedDates: BlockedCalendarDate[] = [],
   hoursConfig?: HospitalHoursConfig,
-  doctorConfig?: HospitalDoctor | DoctorSummary | null
+  doctorConfig?: HospitalDoctor | DoctorSummary | null,
+  operationalSlotsByDate?: Record<string, string[]>,
+  slotStartTimes?: Record<string, string>
 ): HospitalDateOperatingStatus {
   // Defensive guard: invalid or empty date strings
   if (!dateYMD || !dateYMD.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(dateYMD.trim())) {
@@ -274,18 +283,18 @@ export function getHospitalDateOperatingStatus(
     const hospitalDateYMD = `${candY}-${candM}-${candD}`;
 
     // Resolve dynamic operational slots for this hospital & doctor
-    const docAvailability = (doctorConfig as any)?.availability;
-    const operationalSlots = resolveOperationalSlots(hoursConfig, docAvailability);
+    const docAvailability = doctorConfig?.availability;
+    const operationalSlots = operationalSlotsByDate?.[hospitalDateYMD] ?? resolveOperationalSlots(hoursConfig, docAvailability);
 
     // Day of week in hospital timezone
-    const dayOfWeek = candDate.toLocaleDateString("en-US", { weekday: "long", timeZone: "Asia/Kolkata" });
+    const dayOfWeek = candDate.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
     const docSchedule = docAvailability?.schedule;
     const offDays = docSchedule?.offDays || [];
     const isExplicitOffDay = offDays.some((d: string) => d.toLowerCase() === dayOfWeek.toLowerCase());
-    const isDocDayOff = isExplicitOffDay || (docAvailability?.days ? !isDayAllowed(dayOfWeek, docAvailability.days) : false);
+    const isDocDayOff = !operationalSlotsByDate && (isExplicitOffDay || (docAvailability?.days ? !isDayAllowed(dayOfWeek, docAvailability.days) : false));
 
     // Specific doctor holiday date match (e.g. "YYYY-MM-DD")
-    const isDocHolidayDate = docSchedule?.holidays?.includes(hospitalDateYMD);
+    const isDocHolidayDate = !operationalSlotsByDate && docSchedule?.holidays?.includes(hospitalDateYMD);
 
     // Sunday in hospital timezone (UTC day 0)
     const isSundayInHospital = candDate.getUTCDay() === 0;
@@ -310,7 +319,8 @@ export function getHospitalDateOperatingStatus(
 
     for (const slot24 of operationalSlots) {
       const [h24, m24] = slot24.split(":");
-      const isoTimestamp = `${hospitalDateYMD}T${h24.padStart(2, "0")}:${m24.padStart(2, "0")}:00+05:30`;
+      const slotKey = `${hospitalDateYMD}_${slot24}`;
+      const isoTimestamp = slotStartTimes?.[slotKey] || `${hospitalDateYMD}T${h24.padStart(2, "0")}:${m24.padStart(2, "0")}:00+05:30`;
       const dateObj = new Date(isoTimestamp);
       if (isNaN(dateObj.getTime())) continue;
       const epochMs = dateObj.getTime();
@@ -325,7 +335,6 @@ export function getHospitalDateOperatingStatus(
         continue;
       }
 
-      const slotKey = `${hospitalDateYMD}_${slot24}`;
       if (seenSlotKeys.has(slotKey)) {
         continue;
       }
@@ -340,7 +349,9 @@ export function getHospitalDateOperatingStatus(
 
       const period = getTimeOfDayPeriod(userHour24, userMinute);
       const periodEmoji = getTimeOfDayEmoji(period);
-      const hospitalTime12 = normalizeSlotToTime(slot24) + " IST";
+      const hospitalTime12 = new Intl.DateTimeFormat("en-US", {
+        timeZone: hoursConfig?.timezone || "Asia/Kolkata", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+      }).format(dateObj);
 
       // Real-time elapsed check: based on absolute physical time
       const hasPassed = epochMs <= nowMs;

@@ -1,6 +1,7 @@
 import React from "react";
 import type { Page, AuthUser } from "@core/types";
 import { PATIENT_NAV_ITEMS, THEME_COLORS } from "../../core/config";
+import { useTenant } from "../../core/tenancy";
 
 interface NavPatientLinksProps {
   activePage: Page;
@@ -13,10 +14,15 @@ export const NavPatientLinks: React.FC<NavPatientLinksProps> = ({
   authUser,
   onNavigate,
 }) => {
+  const { tenant } = useTenant();
   return (
     <>
       {PATIENT_NAV_ITEMS
-        .filter((item) => item.id !== "home" && (item.id !== "visit-summary" || !!authUser))
+        .filter((item) =>
+          item.id !== "home" &&
+          (item.id !== "visit-summary" || !!authUser) &&
+          (item.id !== "google-reviews" || tenant.features.enableGoogleReviews),
+        )
         .map((item) => {
           const isActive = activePage === item.id;
           return (

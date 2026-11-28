@@ -37,7 +37,7 @@ graph TD
     ROOT --> THEME_CTX --> APP_CTX
     
     %% App Shell
-    SHELL["AppShell (src/app/layout/AppShell.tsx)"]
+    SHELL["AppShell (src/app/App.tsx)"]
     APP_CTX --> SHELL
     
     %% Shell Persistent Overlays

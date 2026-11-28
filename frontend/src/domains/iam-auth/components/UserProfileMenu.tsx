@@ -62,12 +62,16 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
                   ? "rgba(99, 102, 241, 0.3)"
                   : authUser.role === "admin"
                   ? THEME_COLORS.ADMIN_GOLD_ALPHA_25
+                  : authUser.role === "staff"
+                  ? "rgba(14, 116, 144, 0.25)"
                   : THEME_COLORS.WHITE_ALPHA_20,
               color:
                 authUser.role === "super_admin"
                   ? "#e0e7ff"
                   : authUser.role === "admin"
                   ? THEME_COLORS.ADMIN_GOLD
+                  : authUser.role === "staff"
+                  ? "#cffafe"
                   : THEME_COLORS.SAGE_200,
             }}
           >
@@ -75,6 +79,8 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
               ? "⚡ Super Administrator"
               : authUser.role === "admin"
               ? "🔒 Clinic Administrator"
+              : authUser.role === "staff"
+              ? `👥 Partner Staff · ${authUser.tenant_role || "member"}`
               : "👤 Registered Patient"}
           </span>
         </div>
@@ -120,6 +126,11 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
               onClick={() => { onSetAdminTab("dashboard"); onNavigate("admin-dashboard"); onClose(); }}
             />
             <ProfileLink
+              emoji="🧑‍🤝‍🧑"
+              label="Partner Team & Roles"
+              onClick={() => { onSetAdminTab("team"); onNavigate("admin-dashboard"); onClose(); }}
+            />
+            <ProfileLink
               emoji="👁️"
               label="Preview Patient Portal"
               onClick={() => { onNavigate("home"); onClose(); }}
@@ -140,6 +151,11 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
             />
           </>
         )}
+        {authUser.role === "staff" && (
+          <div className="mx-4 rounded-lg border border-cyan-100 bg-cyan-50 px-3 py-2 text-[11px] text-cyan-900">
+            Your access is managed by your partner administrator.
+          </div>
+        )}
         {authUser.role === "admin" && (
           <>
             <ProfileLink
@@ -158,6 +174,11 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
               onClick={() => { onSetAdminTab("patients"); onNavigate("admin-dashboard"); onClose(); }}
             />
             <ProfileLink
+              emoji="🧑‍🤝‍🧑"
+              label="Partner Team & Roles"
+              onClick={() => { onSetAdminTab("team"); onNavigate("admin-dashboard"); onClose(); }}
+            />
+            <ProfileLink
               emoji="📦"
               label="Medical Supplies & Stock"
               onClick={() => { onSetAdminTab("inventory"); onNavigate("admin-dashboard"); onClose(); }}
@@ -174,7 +195,7 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
             />
           </>
         )}
-        {PHASE_CONFIG.ENABLE_MEDICINE_ORDERING && (
+        {authUser.role === "patient" && PHASE_CONFIG.ENABLE_MEDICINE_ORDERING && (
           <ProfileLink
             emoji="🚚"
             label="My Orders & Tracking"

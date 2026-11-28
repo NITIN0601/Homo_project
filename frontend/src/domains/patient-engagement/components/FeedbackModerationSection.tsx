@@ -7,7 +7,6 @@ interface FeedbackModerationSectionProps {
   onApproveFeedback: (id: string) => void;
   onHideFeedback: (id: string) => void;
   onDeleteFeedback: (id: string) => void;
-  onSyncToGoogle: (feedback: CustomerFeedback) => void;
   onResetTenant: () => void;
 }
 
@@ -16,7 +15,6 @@ export const FeedbackModerationSection: React.FC<FeedbackModerationSectionProps>
   onApproveFeedback,
   onHideFeedback,
   onDeleteFeedback,
-  onSyncToGoogle,
   onResetTenant,
 }) => {
   return (
@@ -25,10 +23,10 @@ export const FeedbackModerationSection: React.FC<FeedbackModerationSectionProps>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-3">
           <div>
             <h3 className="text-stone-900 font-extrabold text-base flex items-center gap-2">
-              <span>⭐</span> Customer Feedback &amp; Google Reviews Showcase
+              <span>⭐</span> Private Patient Feedback
             </h3>
             <p className="text-stone-500 text-xs mt-0.5">
-              Review submitted patient testimonials, approve for public display, or sync directly to Google Maps reviews.
+              Review feedback submitted privately to this clinic. It is not published to Google or shown publicly.
             </p>
           </div>
           <Badge variant="purple" size="sm">
@@ -60,11 +58,6 @@ export const FeedbackModerationSection: React.FC<FeedbackModerationSectionProps>
                     >
                       {fb.status}
                     </span>
-                    {fb.publishedToGoogle && (
-                      <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-300">
-                        ✓ Synced to Google
-                      </span>
-                    )}
                   </div>
 
                   {/* Star Rating */}
@@ -93,7 +86,7 @@ export const FeedbackModerationSection: React.FC<FeedbackModerationSectionProps>
                 {/* Doctor Moderation Toolbar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-stone-200/60">
                   <span className="text-[10px] text-stone-400">
-                    ID: {fb.id} · Verified Clinical Patient
+                    ID: {fb.id} · Patient submission
                   </span>
 
                   <div className="flex items-center gap-2">
@@ -105,20 +98,9 @@ export const FeedbackModerationSection: React.FC<FeedbackModerationSectionProps>
                         onClick={() => onApproveFeedback(fb.id)}
                         className="bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border-emerald-300"
                       >
-                        ✓ Approve &amp; Feature
+                        ✓ Mark Reviewed
                       </Button>
                     )}
-
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      onClick={() => onSyncToGoogle(fb)}
-                      className="bg-blue-600 hover:bg-blue-700 text-white font-bold"
-                      title="Copy text & launch Google Maps review window"
-                    >
-                      🌐 Sync / Post to Google Review
-                    </Button>
 
                     {fb.status !== "hidden" ? (
                       <Button

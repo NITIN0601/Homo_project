@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 
 from core.config import settings
 
@@ -111,9 +111,15 @@ def verify_password(password: str, stored_hash: str, stored_salt: str) -> bool:
         return False
 
 
-def create_access_token(payload: dict[str, Any], expires_days: int = settings.ACCESS_TOKEN_EXPIRE_DAYS) -> str:
+def create_access_token(
+    payload: dict[str, Any],
+    expires_days: int = settings.ACCESS_TOKEN_EXPIRE_DAYS,
+    *,
+    expires_minutes: int | None = None,
+) -> str:
     header = {"alg": "HS256", "typ": "JWT"}
-    exp = datetime.now(timezone.utc) + timedelta(days=expires_days)
+    lifetime = timedelta(minutes=expires_minutes) if expires_minutes is not None else timedelta(days=expires_days)
+    exp = datetime.now(timezone.utc) + lifetime
     token_jti = payload.get("jti") or uuid.uuid4().hex
     body = {
         **payload,
@@ -157,16 +163,22 @@ def verify_access_token(token: str) -> dict[str, Any] | None:
 
         body_bytes = b64url_decode(p_b64)
         payload = json.loads(body_bytes.decode("utf-8"))
+        if payload.get("iss") != "ehr-platform" or payload.get("aud") != "ehr-client":
+            return None
 
         # Check token revocation
         jti = payload.get("jti")
-        if jti and is_token_revoked(jti):
+        if not isinstance(jti, str) or not jti:
+            return None
+        if is_token_revoked(jti):
             logger.warning(f"Rejected revoked access token JTI {jti}")
             return None
 
         # Check expiration
         exp = payload.get("exp")
-        if exp and datetime.now(timezone.utc).timestamp() > exp:
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+            return None
+        if datetime.now(timezone.utc).timestamp() >= exp:
             return None
 
         return payload
@@ -181,7 +193,8 @@ async def get_current_user_optional(authorization: str | None = Header(None)) ->
     if not authorization.startswith("Bearer "):
         return None
     token = authorization.split("Bearer ", 1)[1].strip()
-    return verify_access_token(token)
+    user = verify_access_token(token)
+    return None if user and user.get("mfa_pending") else user
 
 
 async def get_current_user(authorization: str | None = Header(None)) -> dict[str, Any]:
@@ -193,7 +206,7 @@ async def get_current_user(authorization: str | None = Header(None)) -> dict[str
         )
     token = authorization.split("Bearer ", 1)[1].strip()
     payload = verify_access_token(token)
-    if not payload:
+    if not payload or payload.get("mfa_pending"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired access token.",
@@ -211,6 +224,28 @@ async def require_admin_role(authorization: str | None = Header(None)) -> dict[s
             detail="Administrative privileges required for this resource.",
         )
     return user
+
+
+def require_permission(permission: str, *, allow_super_admin: bool = False):
+    async def dependency(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        if allow_super_admin and current_user.get("role") == "super_admin":
+            return current_user
+        if settings.USE_MOCK_DATA and current_user.get("role") == "admin":
+            return current_user
+        permissions = current_user.get("permissions")
+        if (
+            not isinstance(current_user.get("hospital_id"), str)
+            or not current_user["hospital_id"].strip()
+            or not isinstance(permissions, list)
+            or permission not in permissions
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Tenant permission '{permission}' is required.",
+            )
+        return current_user
+
+    return dependency
 
 
 async def require_super_admin_role(authorization: str | None = Header(None)) -> dict[str, Any]:
@@ -253,6 +288,7 @@ def scope_items_to_patient_or_admin(
     user: dict[str, Any] | None,
     id_fields: tuple[str, ...] = ("patientId", "patientEmail", "user_email"),
     hospital_id: str | None = None,
+    required_permission: str | None = None,
 ) -> list[dict[str, Any]]:
     """
     HIPAA / PHI Isolation SSOT Guard:
@@ -267,7 +303,11 @@ def scope_items_to_patient_or_admin(
     role = user.get("role")
     user_hospital = user.get("hospital_id")
     # Security: Authenticated doctor/admin hospital identity takes strict precedence over unverified client headers
-    if role != "super_admin" and user_hospital:
+    if role == "staff":
+        if not isinstance(user_hospital, str) or not user_hospital.strip():
+            return []
+        scoped_hospital = user_hospital
+    elif role != "super_admin" and user_hospital:
         scoped_hospital = user_hospital
     else:
         scoped_hospital = hospital_id or user_hospital
@@ -283,6 +323,15 @@ def scope_items_to_patient_or_admin(
         ]
 
     if role in ("admin", "super_admin"):
+        return filtered_items
+
+    permissions = user.get("permissions")
+    if (
+        role == "staff"
+        and required_permission
+        and isinstance(permissions, list)
+        and required_permission in permissions
+    ):
         return filtered_items
 
     patient_ids = {val for val in (user.get("sub"), user.get("id"), user.get("email")) if val}

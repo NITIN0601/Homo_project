@@ -2,6 +2,7 @@ import type { HospitalTenantConfig } from "@core/types/tenant";
 import { VANILLA_DEFAULT_TENANT } from "./default";
 import { AGASTYA_TENANT } from "./agastya";
 import { APOLLO_DEMO_TENANT } from "./apollo";
+import { ENV } from "../env";
 
 export * from "./constants";
 
@@ -38,11 +39,10 @@ function saveCustomTenantsToStorage(tenants: Record<string, HospitalTenantConfig
 }
 
 // In-memory combined registry
-const customTenants = loadCustomTenantsFromStorage();
+const customTenants = ENV.USE_MOCK_DATA ? loadCustomTenantsFromStorage() : {};
 
 export const HOSPITAL_TENANTS: Record<string, HospitalTenantConfig> = {
-  ...BUILT_IN_TENANTS,
-  ...customTenants,
+  ...(ENV.USE_MOCK_DATA ? { ...BUILT_IN_TENANTS, ...customTenants } : {}),
 };
 
 export const DEFAULT_HOSPITAL_TENANT = VANILLA_DEFAULT_TENANT;
@@ -70,9 +70,11 @@ export function registerHospitalTenant(tenant: HospitalTenantConfig): void {
   const key = tenant.id.toLowerCase();
   HOSPITAL_TENANTS[key] = tenant;
 
-  const currentCustom = loadCustomTenantsFromStorage();
-  currentCustom[key] = tenant;
-  saveCustomTenantsToStorage(currentCustom);
+  if (ENV.USE_MOCK_DATA) {
+    const currentCustom = loadCustomTenantsFromStorage();
+    currentCustom[key] = tenant;
+    saveCustomTenantsToStorage(currentCustom);
+  }
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("tenant_registry_updated", { detail: { tenantId: tenant.id } }));
@@ -99,16 +101,20 @@ export function deleteHospitalTenantFromRegistry(tenantId: string): void {
     };
   }
 
-  const currentCustom = loadCustomTenantsFromStorage();
-  if (currentCustom[key]) {
-    delete currentCustom[key];
-    saveCustomTenantsToStorage(currentCustom);
+  if (ENV.USE_MOCK_DATA) {
+    const currentCustom = loadCustomTenantsFromStorage();
+    if (currentCustom[key]) {
+      delete currentCustom[key];
+      saveCustomTenantsToStorage(currentCustom);
+    }
   }
 
   if (typeof window !== "undefined") {
-    try {
-      localStorage.removeItem(`hospital_tenant_custom_v1_${key}`);
-    } catch {}
+    if (ENV.USE_MOCK_DATA) {
+      try {
+        localStorage.removeItem(`hospital_tenant_custom_v1_${key}`);
+      } catch {}
+    }
     window.dispatchEvent(new CustomEvent("tenant_registry_updated", { detail: { tenantId } }));
     window.dispatchEvent(new Event("tenant_features_changed"));
   }

@@ -16,7 +16,7 @@ export const DoctorCredentialsStep: React.FC<DoctorCredentialsStepProps> = ({
     <div className="p-4 bg-indigo-50/50 rounded-2xl border border-indigo-100 space-y-3">
       <div className="flex items-center justify-between">
         <p className="text-[11px] font-black text-indigo-950 uppercase tracking-wider flex items-center gap-1.5">
-          <span>🩺</span> 3. Lead Consulting Doctor (Google Login &amp; Credentials)
+          <span>🩺</span> 3. Lead Consulting Doctor Profile
         </p>
         <span className="text-[10px] bg-indigo-200 text-indigo-900 font-bold px-2 py-0.5 rounded-full">
           Operates in {activeTimezoneDetails.label}
@@ -37,7 +37,7 @@ export const DoctorCredentialsStep: React.FC<DoctorCredentialsStepProps> = ({
         </div>
         <div>
           <label className="text-[10px] font-bold text-stone-600 uppercase">
-            Doctor Login Email * (For Google Sign-In)
+            Doctor Email *
           </label>
           <input
             type="email"

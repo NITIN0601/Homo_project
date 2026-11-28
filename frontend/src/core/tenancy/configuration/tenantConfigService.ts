@@ -1,5 +1,4 @@
 import type { HospitalTenantConfig } from "@core/types/tenant";
-import { VANILLA_DEFAULT_TENANT } from "./tenantDefaults";
 import { validateTenantConfig } from "./tenantSchema";
 import { tenantConfigCache } from "./tenantConfigCache";
 import { apiFetch, USE } from "../../api/client/httpClient";
@@ -8,40 +7,44 @@ export async function fetchRemoteTenantConfig(tenantId: string): Promise<Hospita
   const cached = tenantConfigCache.get(tenantId);
   if (cached) return cached;
 
-  if (USE) {
-    try {
-      const response = await apiFetch<HospitalTenantConfig>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/config`);
-      const validation = validateTenantConfig(response);
-      if (validation.isValid) {
-        tenantConfigCache.set(tenantId, response);
-        return response;
-      }
-      if (import.meta.env.DEV) {
-        console.warn(`[TenantConfigService] Remote config for '${tenantId}' failed validation:`, validation.errors);
-      }
-    } catch (err) {
-      if (import.meta.env.DEV) {
-        console.warn(`[TenantConfigService] Failed to load remote tenant config for '${tenantId}':`, err);
-      }
-    }
+  if (!USE) {
+    throw new Error("Tenant configuration backend is not configured.");
   }
 
-  // Safe fallback to default configuration
-  return VANILLA_DEFAULT_TENANT;
+  const response = await apiFetch<HospitalTenantConfig>(
+    `/hospitals/${encodeURIComponent(tenantId)}`,
+  );
+  const validation = validateTenantConfig(response);
+  if (!validation.isValid) {
+    throw new Error(`Tenant '${tenantId}' configuration is invalid: ${validation.errors.join(", ")}`);
+  }
+  tenantConfigCache.set(tenantId, response);
+  return response;
+}
+
+export async function fetchRemoteTenantDirectory(): Promise<HospitalTenantConfig[]> {
+  if (!USE) {
+    throw new Error("Tenant configuration backend is not configured.");
+  }
+  const tenants = await apiFetch<HospitalTenantConfig[]>("/hospitals?active_only=true");
+  if (!Array.isArray(tenants) || tenants.some((tenant) => !validateTenantConfig(tenant).isValid)) {
+    throw new Error("The backend returned an invalid tenant directory.");
+  }
+  for (const tenant of tenants) {
+    tenantConfigCache.set(tenant.id, tenant);
+  }
+  return tenants;
 }
 
 export async function updateRemoteTenantCustomization(hospitalId: string, payload: Record<string, unknown>) {
-  if (USE) {
-    try {
-      return await apiFetch<{ status: string; message: string; hospital: Record<string, unknown> }>(
-        `/hospitals/${encodeURIComponent(hospitalId)}/customization`,
-        {
-          method: "PUT",
-          body: JSON.stringify(payload),
-        }
-      );
-    } catch {
-      // safe fallback
-    }
+  if (!USE) {
+    throw new Error("Tenant configuration backend is not configured.");
   }
+  return apiFetch<{ status: string; message: string; hospital: Record<string, unknown> }>(
+    `/hospitals/${encodeURIComponent(hospitalId)}/customization`,
+    {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    },
+  );
 }

@@ -14,6 +14,10 @@ import { DispensaryInventoryTab } from "../domains/dispensary-pharmacy/pages/Dis
 import { DispatchesTab } from "../domains/dispensary-pharmacy/pages/DispatchesTab";
 import { CustomizationTab } from "../domains/tenant-governance/pages/CustomizationTab";
 
+const LIVE_BACKEND_BASE_URL = (
+  process.env.LIVE_BACKEND_BASE_URL ?? "http://127.0.0.1:8000/api/v1"
+).replace(/\/$/, "");
+
 const createMockAuth = (role: "super_admin" | "admin" | "patient" | null, name = "Test User"): AuthContextValue => ({
   authUser: role
     ? {
@@ -77,7 +81,7 @@ describe("End-to-End Dashboard & UI Component Verification", () => {
         createMockAuth("admin")
       );
       expect(html).toContain("Doctor Schedule, Out-of-Office &amp; Availability Manager");
-      expect(html).toContain("Block Hospital Dates &amp; Time Slots");
+      expect(html).toContain("Block Calendar Dates &amp; Time Slots");
     });
 
     it("renders BillingInvoicesTab with invoices table and UTR reconciliation", () => {
@@ -151,16 +155,16 @@ describe("End-to-End Dashboard & UI Component Verification", () => {
     });
   });
 
-  describe("4. Live Backend API Wiring Verification", () => {
+  describe.skipIf(process.env.RUN_BACKEND_INTEGRATION !== "true")("4. Live Backend API Wiring Verification", () => {
     it("validates live backend health and consultation invoices endpoint", async () => {
-      const res = await fetch("http://127.0.0.1:8000/api/consultation-invoices");
+      const res = await fetch(`${LIVE_BACKEND_BASE_URL}/consultation-invoices`);
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(Array.isArray(data)).toBe(true);
     });
 
     it("validates live backend payment verification endpoint with Luhn algorithm", async () => {
-      const res = await fetch("http://127.0.0.1:8000/api/validate-payment", {
+      const res = await fetch(`${LIVE_BACKEND_BASE_URL}/validate-payment`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ method: "upi", value: "doctor@okhdfcbank" }),
@@ -172,7 +176,7 @@ describe("End-to-End Dashboard & UI Component Verification", () => {
     });
 
     it("validates live appointment endpoint and schema compliance", async () => {
-      const res = await fetch("http://127.0.0.1:8000/api/appointments");
+      const res = await fetch(`${LIVE_BACKEND_BASE_URL}/appointments`);
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(Array.isArray(data)).toBe(true);

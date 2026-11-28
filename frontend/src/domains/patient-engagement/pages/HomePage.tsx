@@ -1,5 +1,5 @@
 import React from "react";
-import { useApp } from "@app/store";
+import { useAuth, useNavigation, useScheduling } from "@app/store";
 import { useHospital } from "@core/tenancy";
 import { CARE_AREA_PILLS, HOSPITAL, OFFICE_HOURS } from "../../../core/config";
 
@@ -9,9 +9,10 @@ import { CARE_AREA_PILLS, HOSPITAL, OFFICE_HOURS } from "../../../core/config";
  * verified address, hours, and care specialties.
  */
 const HomePage: React.FC = () => {
-  const { state, navigateTo, sessionHours } = useApp();
+  const { authUser } = useAuth();
+  const { navigateTo } = useNavigation();
+  const { sessionHours } = useScheduling();
   const hospital = useHospital();
-  const { authUser } = state;
   const isSuperAdmin = authUser?.role === "super_admin";
   const isAdmin = authUser?.role === "admin" || isSuperAdmin;
 

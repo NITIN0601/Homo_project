@@ -10,6 +10,7 @@ import AuthPanel from "../../domains/iam-auth/components/AuthPanel";
 interface NavUserControlsProps {
   authUser: AuthUser | null;
   isSuperAdmin: boolean;
+  isPlatformDashboard: boolean;
   tenant: HospitalTenantConfig;
   onSetTenantId: (id: string) => void;
   onNavigateTo: (page: Page) => void;
@@ -21,6 +22,7 @@ interface NavUserControlsProps {
 export const NavUserControls: React.FC<NavUserControlsProps> = ({
   authUser,
   isSuperAdmin,
+  isPlatformDashboard,
   tenant,
   onSetTenantId,
   onNavigateTo,
@@ -42,7 +44,7 @@ export const NavUserControls: React.FC<NavUserControlsProps> = ({
       )}
 
       {/* Hospital Tenant Selector (Visible to Super Admin, Hospital Admin, or in Dev/Demo mode) */}
-      {(isSuperAdmin || authUser?.role === "admin" || USE_MOCK_DATA) && (
+      {!isPlatformDashboard && USE_MOCK_DATA && (
         <div className="hidden sm:flex items-center gap-1 bg-stone-100 hover:bg-stone-200/80 border border-stone-300 rounded-full px-2 py-1 text-xs transition-colors">
           <span className="text-xs">🏥</span>
           <select
@@ -92,7 +94,7 @@ export const NavUserControls: React.FC<NavUserControlsProps> = ({
       )}
 
       {/* WhatsApp Direct Header Pill */}
-      <button
+      {!isPlatformDashboard && <button
         onClick={() => api.whatsapp.openChat(undefined, authUser)}
         style={{ background: THEME_COLORS.WHATSAPP_GREEN }}
         className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-extrabold text-white hover:opacity-90 shadow-xs transition-all active:scale-95 cursor-pointer"
@@ -101,7 +103,7 @@ export const NavUserControls: React.FC<NavUserControlsProps> = ({
       >
         <span>📱</span>
         <span className="hidden sm:inline">WhatsApp</span>
-      </button>
+      </button>}
 
       {/* Cart Icon — Phase 2 feature */}
       {PHASE_CONFIG.ENABLE_CART && tenant.features?.enableECommerce && <CartIcon />}

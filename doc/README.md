@@ -23,6 +23,8 @@ Welcome to the technical documentation for **[Homo_project](https://github.com/N
 | **[10. Phase 4: Deduplication & SSOT](slices/PHASE4_DEDUPLICATION_AND_SSOT.md)** | Full codebase audit, dead code elimination, modal unification, and centralized PHI scoping. | Full-Stack Engineers |
 | **[11. Phase 5: Dynamic Tenant Customization](slices/PHASE5_DYNAMIC_TENANT_CUSTOMIZATION.md)** | Multi-hospital/multi-doctor scalability audit, admin feature toggles, branding, and stability fixes. | Full-Stack Engineers, Architects |
 | **[12. Portals Architecture Review & Tree Map](PORTALS_CODE_AND_ARCHITECTURE_REVIEW.md)** | Comprehensive High Level (HLD) & Low Level Design (LLD) review of Customer and Admin/Doctor portals, complete tree map, and code file mapping matrix. | Architects, Full-Stack Leads |
+| **[13. Role-Aware Dashboard Customization](ROLE_AWARE_DASHBOARD_CUSTOMIZATION.md)** | Recommended role/capability model, dashboard presets for small clinics, medium clinics, and hospitals, current backend readiness, and implementation phases. | Product, Architects, Full-Stack Engineers |
+| **[Git Commit Grouping and Push Guide](GIT_PUSH_AND_COMMIT_GUIDE.md)** | Commit-by-commit file grouping, suggested messages, safe staging, verification, and pushing the current worktree changes. | All Developers |
 
 ---
 

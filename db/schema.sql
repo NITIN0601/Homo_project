@@ -70,12 +70,16 @@ FROM public.patient_records;
 -- ==============================================================================
 CREATE TABLE IF NOT EXISTS public.appointments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source_id TEXT,
+    hospital_id TEXT,
+    doctor_id TEXT,
+    appointment_data JSONB NOT NULL DEFAULT '{}'::jsonb,
     patient_name TEXT NOT NULL,
     patient_email TEXT NOT NULL,
     patient_phone TEXT NOT NULL,
     start_time TIMESTAMPTZ NOT NULL,
     end_time TIMESTAMPTZ NOT NULL,
-    doctor_title TEXT DEFAULT 'Dr. Bramarambha K, MD (Homoeopathy)',
+    doctor_title TEXT,
     status TEXT DEFAULT 'confirmed',
     calendar_sync_requested BOOLEAN DEFAULT true,
     created_at TIMESTAMPTZ DEFAULT clock_timestamp() NOT NULL
@@ -85,8 +89,11 @@ CREATE INDEX IF NOT EXISTS idx_appointments_start_time ON public.appointments (s
 
 -- High-Concurrency Atomic Constraint: Prevents double booking at the database level across all workers
 CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_slot_unique 
-ON public.appointments (start_time, doctor_title) 
-WHERE status != 'cancelled';
+ON public.appointments (hospital_id, doctor_id, start_time)
+WHERE doctor_id IS NOT NULL AND status NOT IN ('cancelled', 'no-show');
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_source_id
+ON public.appointments (source_id) WHERE source_id IS NOT NULL;
 
 -- ==============================================================================
 -- 5. Doctor Blocked Dates & Leave Schedule Table
@@ -249,8 +256,92 @@ CREATE INDEX IF NOT EXISTS idx_doctors_hospital_id ON public.doctors (hospital_i
 CREATE INDEX IF NOT EXISTS idx_doctors_email ON public.doctors (email);
 CREATE INDEX IF NOT EXISTS idx_doctors_is_active ON public.doctors (is_active);
 
+ALTER TABLE public.clinic_users
+    ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS mfa_enabled BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT;
+
+CREATE TABLE IF NOT EXISTS public.tenant_roles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    hospital_id TEXT NOT NULL REFERENCES public.hospitals(id) ON DELETE CASCADE,
+    role_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    permissions TEXT[] NOT NULL DEFAULT '{}',
+    is_system BOOLEAN NOT NULL DEFAULT false,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT tenant_roles_key_unique UNIQUE (hospital_id, role_key),
+    CONSTRAINT tenant_roles_id_hospital_unique UNIQUE (id, hospital_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.tenant_memberships (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id TEXT NOT NULL REFERENCES public.clinic_users(id) ON DELETE CASCADE,
+    hospital_id TEXT NOT NULL REFERENCES public.hospitals(id) ON DELETE CASCADE,
+    role_id UUID NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+    invited_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT tenant_memberships_user_hospital_unique UNIQUE (user_id, hospital_id),
+    CONSTRAINT tenant_memberships_role_tenant_fk
+        FOREIGN KEY (role_id, hospital_id)
+        REFERENCES public.tenant_roles(id, hospital_id)
+        ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS public.tenant_invitations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    phone TEXT,
+    hospital_id TEXT NOT NULL REFERENCES public.hospitals(id) ON DELETE CASCADE,
+    role_id UUID NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    accepted_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    CONSTRAINT tenant_invitations_role_tenant_fk
+        FOREIGN KEY (role_id, hospital_id)
+        REFERENCES public.tenant_roles(id, hospital_id)
+        ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_tenant_memberships_hospital_status
+    ON public.tenant_memberships (hospital_id, status);
+CREATE INDEX IF NOT EXISTS idx_tenant_memberships_user_status
+    ON public.tenant_memberships (user_id, status);
+CREATE INDEX IF NOT EXISTS idx_tenant_invitations_hospital_email
+    ON public.tenant_invitations (hospital_id, lower(email), expires_at DESC)
+    WHERE accepted_at IS NULL AND revoked_at IS NULL;
+
 -- ==============================================================================
--- 11. Row-Level Security (RLS) Policies
+-- 11. Private Patient Feedback
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.patient_feedback (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    hospital_id TEXT NOT NULL REFERENCES public.hospitals(id) ON DELETE RESTRICT,
+    patient_id TEXT NOT NULL,
+    patient_name TEXT NOT NULL,
+    rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    topic TEXT NOT NULL,
+    comments TEXT NOT NULL DEFAULT '',
+    recovery_status TEXT,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'hidden', 'deleted')),
+    submitted_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE INDEX IF NOT EXISTS idx_patient_feedback_tenant_submitted
+    ON public.patient_feedback (hospital_id, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_patient_feedback_patient
+    ON public.patient_feedback (hospital_id, patient_id);
+
+-- ==============================================================================
+-- 12. Row-Level Security (RLS) Policies
 -- ==============================================================================
 ALTER TABLE public.patient_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.uploaded_file_hashes ENABLE ROW LEVEL SECURITY;
@@ -263,6 +354,10 @@ ALTER TABLE public.inventory ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hospitals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.doctors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.patient_feedback ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_memberships ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_invitations ENABLE ROW LEVEL SECURITY;
 
 -- Granular Security Policies
 CREATE POLICY "Allow public select on inventory" ON public.inventory FOR SELECT USING (true);
@@ -297,4 +392,99 @@ GRANT SELECT ON public.mobile_patient_view TO anon, authenticated;
 GRANT SELECT ON public.hospitals TO anon, authenticated;
 GRANT SELECT ON public.doctors TO anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+REVOKE ALL ON TABLE public.patient_feedback FROM anon, authenticated, PUBLIC;
+REVOKE ALL ON TABLE public.tenant_roles, public.tenant_memberships, public.tenant_invitations
+    FROM anon, authenticated, PUBLIC;
+GRANT ALL ON public.tenant_roles, public.tenant_memberships, public.tenant_invitations
+    TO service_role;
+
+-- Private application data is accessed only through the authenticated backend.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated, PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.claim_tenant_invitation(
+    p_token_hash TEXT,
+    p_password_hash TEXT,
+    p_password_salt TEXT,
+    p_user_id TEXT,
+    p_totp_secret_encrypted TEXT
+) RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    invitation public.tenant_invitations%ROWTYPE;
+    account public.clinic_users%ROWTYPE;
+    assigned_role public.tenant_roles%ROWTYPE;
+BEGIN
+    SELECT * INTO invitation
+    FROM public.tenant_invitations
+    WHERE token_hash = p_token_hash
+      AND accepted_at IS NULL
+      AND revoked_at IS NULL
+      AND expires_at > clock_timestamp()
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Invalid, expired, or already claimed invitation.';
+    END IF;
+
+    SELECT * INTO assigned_role
+    FROM public.tenant_roles
+    WHERE id = invitation.role_id
+      AND hospital_id = invitation.hospital_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Invitation role is unavailable.';
+    END IF;
+
+    SELECT * INTO account
+    FROM public.clinic_users
+    WHERE lower(email) = lower(invitation.email)
+    FOR UPDATE;
+
+    IF FOUND THEN
+        RAISE EXCEPTION 'An account with this email already exists. Contact the partner administrator for account linking.';
+    END IF;
+
+    INSERT INTO public.clinic_users (
+        id, email, name, phone, password_hash, password_salt, role, is_active,
+        email_verified_at, mfa_enabled, totp_secret_encrypted
+    ) VALUES (
+        p_user_id, invitation.email, invitation.name, invitation.phone,
+        p_password_hash, p_password_salt, 'staff', true, clock_timestamp(),
+        false, p_totp_secret_encrypted
+    )
+    RETURNING * INTO account;
+
+    INSERT INTO public.tenant_memberships (user_id, hospital_id, role_id, invited_by)
+    VALUES (account.id, invitation.hospital_id, invitation.role_id, invitation.created_by)
+    ON CONFLICT (user_id, hospital_id) DO UPDATE
+    SET role_id = EXCLUDED.role_id,
+        status = 'active',
+        updated_at = clock_timestamp();
+
+    UPDATE public.tenant_invitations
+    SET accepted_at = clock_timestamp()
+    WHERE id = invitation.id;
+
+    RETURN jsonb_build_object(
+        'user_id', account.id,
+        'email', account.email,
+        'name', account.name,
+        'phone', account.phone,
+        'account_role', account.role,
+        'hospital_id', invitation.hospital_id,
+        'role_id', assigned_role.id,
+        'role_key', assigned_role.role_key,
+        'role_name', assigned_role.name,
+        'permissions', assigned_role.permissions
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.claim_tenant_invitation(TEXT, TEXT, TEXT, TEXT, TEXT)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_tenant_invitation(TEXT, TEXT, TEXT, TEXT, TEXT)
+    TO service_role;
 

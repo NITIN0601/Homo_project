@@ -9,16 +9,17 @@ from datetime import datetime, timezone
 from typing import Any
 
 from core.config import settings
-from services.data_store import load_json, save_json
+from services.data_store import InterProcessLock, load_json, save_json
 
 logger = logging.getLogger("doctor_service")
 
 DOCTORS_FILE = "doctors.json"
+_roster_lock = InterProcessLock("doctor_roster.lock")
 
 
 def get_all_doctors() -> list[dict[str, Any]]:
     """Retrieves all doctor records from the persistent store."""
-    return load_json(DOCTORS_FILE, default=[])
+    return load_json(DOCTORS_FILE, default=[], use_cache=False)
 
 
 def list_doctors(hospital_id: str | None = None, active_only: bool = True) -> list[dict[str, Any]]:
@@ -28,24 +29,29 @@ def list_doctors(hospital_id: str | None = None, active_only: bool = True) -> li
     doctors = get_all_doctors()
     if hospital_id:
         h_id = hospital_id.strip().lower()
-        doctors = [d for d in doctors if d.get("hospitalId", "").lower() == h_id]
+        doctors = [
+            d
+            for d in doctors
+            if str(d.get("hospitalId") or d.get("hospital_id") or "").strip().lower() == h_id
+        ]
     if active_only:
         doctors = [d for d in doctors if d.get("isActive", True)]
     return doctors
 
 
-def get_primary_doctor(hospital_id: str | None = None) -> dict[str, Any]:
+def get_primary_doctor(hospital_id: str | None = None) -> dict[str, Any] | None:
     """
     Returns the primary physician for the specified hospital.
     Falls back to the first active doctor or standard fallback.
     """
     doctors = list_doctors(hospital_id=hospital_id, active_only=True)
     if not doctors:
-        # Fallback to any active doctor across system
-        all_active = [d for d in get_all_doctors() if d.get("isActive", True)]
-        if all_active:
-            return all_active[0]
-        return _fallback_doctor()
+        if settings.USE_MOCK_DATA:
+            doctor = _fallback_doctor()
+            if hospital_id:
+                doctor["hospitalId"] = hospital_id
+            return doctor
+        return None
 
     # Find doctor marked with isPrimary: true
     for d in doctors:
@@ -55,7 +61,7 @@ def get_primary_doctor(hospital_id: str | None = None) -> dict[str, Any]:
     return doctors[0]
 
 
-def get_doctor(doctor_id: str | None = None, hospital_id: str | None = None) -> dict[str, Any]:
+def get_doctor(doctor_id: str | None = None, hospital_id: str | None = None) -> dict[str, Any] | None:
     """
     Retrieves doctor entity by ID.
     If doctor_id is omitted or not found, resolves the primary doctor for the given hospital.
@@ -65,32 +71,36 @@ def get_doctor(doctor_id: str | None = None, hospital_id: str | None = None) -> 
 
     target_id = doctor_id.strip().lower()
     for d in get_all_doctors():
-        if d.get("id", "").lower() == target_id:
-            return d
-        # Match by license or name query
-        if d.get("licenseId", "").lower() == target_id:
-            return d
-
-    logger.warning(
-        f"Doctor '{doctor_id}' not found in registry. Falling back to primary doctor for hospital '{hospital_id}'."
-    )
-    return get_primary_doctor(hospital_id)
+        if str(d.get("id", "")).lower() != target_id and str(d.get("licenseId", "")).lower() != target_id:
+            continue
+        doctor_hospital = str(d.get("hospitalId") or d.get("hospital_id") or "").strip().lower()
+        if hospital_id and doctor_hospital != hospital_id.strip().lower():
+            return None
+        return d if d.get("isActive", True) else None
+    return None
 
 
 def save_doctor(doctor_data: dict[str, Any]) -> dict[str, Any]:
     """Creates or updates a doctor profile in the roster."""
-    doctors = get_all_doctors()
     doc_id = doctor_data.get("id")
     if not doc_id:
         raise ValueError("Doctor record must contain an 'id'")
 
-    idx = next((i for i, d in enumerate(doctors) if d.get("id") == doc_id), None)
-    if idx is not None:
-        doctors[idx] = {**doctors[idx], **doctor_data}
-    else:
-        doctors.append(doctor_data)
-
-    save_json(DOCTORS_FILE, doctors)
+    with _roster_lock:
+        doctors = get_all_doctors()
+        if any(d["id"] != doc_id and d.get("hospitalId") == doctor_data.get("hospitalId")
+               and (d.get("email") or "").lower() == (doctor_data.get("email") or "").lower() for d in doctors):
+            raise ValueError("A physician with this email already exists in the hospital roster.")
+        if doctor_data.get("isPrimary"):
+            for doctor in doctors:
+                if doctor.get("hospitalId") == doctor_data.get("hospitalId"):
+                    doctor["isPrimary"] = doctor["id"] == doc_id
+        idx = next((i for i, d in enumerate(doctors) if d.get("id") == doc_id), None)
+        if idx is not None:
+            doctors[idx] = {**doctors[idx], **doctor_data}
+        else:
+            doctors.append(doctor_data)
+        save_json(DOCTORS_FILE, doctors)
     return doctor_data
 
 
@@ -102,26 +112,26 @@ def create_doctor(data: dict[str, Any]) -> dict[str, Any]:
 
     import uuid
 
-    doc_id = data.get("id") or f"doc-{uuid.uuid4().hex[:6]}"
+    doc_id = data.get("id") or f"doc-{uuid.uuid4().hex}"
     record = {
         "id": doc_id,
         "hospitalId": hospital_id.strip().lower(),
         "name": data.get("name", "Dr. Practitioner"),
-        "shortName": data.get("short_name") or data.get("name", "Dr. Practitioner").split(",")[0],
+        "shortName": data.get("short_name") or data.get("shortName") or data.get("name", "Dr. Practitioner").split(",")[0],
         "title": data.get("title") or data.get("name", "Doctor of Medicine"),
-        "regNo": data.get("reg_no") or f"REG-{uuid.uuid4().hex[:6].upper()}",
+        "regNo": data.get("reg_no") or data.get("regNo") or f"REG-{uuid.uuid4().hex[:6].upper()}",
         "licenseId": data.get("license_id") or f"LIC-{doc_id.upper()}",
         "email": data.get("email", f"{doc_id}@clinic.org"),
         "phone": data.get("phone", "+91 98450 12345"),
-        "experienceYears": data.get("experience_years", 5),
+        "experienceYears": data.get("experience_years", data.get("experienceYears", 5)),
         "qualifications": data.get("qualifications", "BHMS, MD"),
         "specialties": data.get("specialties") or ["General Practice"],
-        "calendarId": "primary",
+        "calendarId": data.get("calendar_id") or data.get("calendarId"),
         "avatarUrl": data.get("avatar_url") or "/assets/doctor-placeholder.jpg",
         "bio": data.get("bio") or "Dedicated medical professional providing personalized healthcare.",
-        "consultationFee": float(data.get("consultationFee") or data.get("consultation_fee") or 750.0),
+        "consultationFee": float(data.get("consultationFee", data.get("consultation_fee", 750.0))),
         "availability": data.get("availability") or {},
-        "isPrimary": bool(data.get("is_primary", False)),
+        "isPrimary": bool(data.get("is_primary", data.get("isPrimary", False))),
         "isActive": True,
     }
     return save_doctor(record)

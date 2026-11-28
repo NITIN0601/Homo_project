@@ -1,5 +1,5 @@
 import React, { useRef, useMemo } from "react";
-import { useApp } from "../store/AppContext";
+import { useAuth, useClinical, useNavigation, useScheduling } from "../store";
 import { useTenant } from "../../core/tenancy/branding/ThemeProvider";
 import { useHospital } from "../../core/tenancy/context/useHospital";
 import { MOCK_ACCOUNTS } from "../../mocks";
@@ -17,11 +17,13 @@ import { NavUserControls } from "./NavUserControls";
 import { NavAdminSubBar } from "./NavAdminSubBar";
 import type { PrimaryAdminGroup, AdminNavStats } from "./navTypes";
 
-export const NavBar: React.FC = () => {
-  const { state, navigateTo, setAdminTab, openAuthModal } = useApp();
+export const NavBar: React.FC<{ isPlatformLanding?: boolean }> = ({ isPlatformLanding = false }) => {
+  const { authUser, isAuthModalOpen, openAuthModal } = useAuth();
+  const { activePage, adminTab, navigateTo, setAdminTab } = useNavigation();
+  const { appointments, blockedDates } = useScheduling();
+  const { inventory, visitSummaries } = useClinical();
   const { tenant, setTenantId } = useTenant();
   const hospital = useHospital();
-  const { activePage, authUser, isAuthModalOpen, adminTab, appointments, inventory, blockedDates } = state;
 
   const avatarRef = useRef<HTMLButtonElement>(null);
   const isSuperAdmin = authUser?.role === "super_admin" || activePage === "super-admin-dashboard";
@@ -31,7 +33,7 @@ export const NavBar: React.FC = () => {
   const adminStats = useMemo<AdminNavStats>(() => {
     const todayAppts = appointments.filter(a => a.date === "Today" || a.date === hospitalTime.todayYMD).length;
     const registeredPatients = new Set([
-      ...Object.keys(state.visitSummaries),
+      ...Object.keys(visitSummaries),
       ...appointments.map((a) => a.patientId).filter(Boolean),
       ...(USE_MOCK_DATA ? Object.values(MOCK_ACCOUNTS).filter((a) => a.profile.role === "patient").map((a) => a.profile.id) : []),
     ]).size;
@@ -47,7 +49,7 @@ export const NavBar: React.FC = () => {
       dispatchesCount,
       blockedDays,
     };
-  }, [appointments, hospitalTime.todayYMD, inventory, blockedDates, state.visitSummaries]);
+  }, [appointments, hospitalTime.todayYMD, inventory, blockedDates, visitSummaries]);
 
   const activePrimaryGroup: PrimaryAdminGroup = useMemo(() => {
     if (adminTab === "customization") return "customization";
@@ -78,33 +80,27 @@ export const NavBar: React.FC = () => {
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center h-[60px] gap-4">
         {/* Brand */}
-        <NavBrand hospital={hospital} onBrandClick={handleBrandClick} />
+        <NavBrand hospital={hospital} onBrandClick={handleBrandClick} isPlatformDashboard={activePage === "super-admin-dashboard"} isPlatformLanding={isPlatformLanding} />
 
         {/* Navigation links (Desktop md:) */}
-        <nav className="hidden md:flex items-center gap-1.5 ml-4 overflow-x-auto scrollbar-hide flex-shrink min-w-0" aria-label="Main navigation">
-          {isSuperAdmin ? (
-            <div className="flex items-center gap-2 text-xs font-bold text-stone-700 bg-indigo-50/90 border border-indigo-200/80 px-3.5 py-1 rounded-full shadow-2xs">
-              <span className="text-indigo-600">⚡</span>
-              <span className="text-indigo-950 font-black tracking-wide uppercase text-[10px]">Platform Controller</span>
-              <span className="text-stone-300">|</span>
-              <span className="text-stone-500 font-medium text-[11px]">Multi-Tenant Fleet Governance</span>
-            </div>
-          ) : isAdminPage ? (
-            <NavAdminLinks
-              activePage={activePage}
-              adminTab={adminTab}
-              activePrimaryGroup={activePrimaryGroup}
-              adminStats={adminStats}
-              onAdminNav={handleAdminNav}
-            />
-          ) : (
-            <NavPatientLinks
-              activePage={activePage}
-              authUser={authUser}
-              onNavigate={navigateTo}
-            />
-          )}
-        </nav>
+        {!isAdminPage && (
+          <nav className="hidden md:flex items-center gap-1.5 ml-4 overflow-x-auto scrollbar-hide flex-shrink min-w-0" aria-label="Main navigation">
+            {isSuperAdmin ? (
+              <div className="flex items-center gap-2 text-xs font-bold text-stone-700 bg-indigo-50/90 border border-indigo-200/80 px-3.5 py-1 rounded-full shadow-2xs">
+                <span className="text-indigo-600">⚡</span>
+                <span className="text-indigo-950 font-black tracking-wide uppercase text-[10px]">Platform Controller</span>
+                <span className="text-stone-300">|</span>
+                <span className="text-stone-500 font-medium text-[11px]">Multi-Tenant Fleet Governance</span>
+              </div>
+            ) : !isPlatformLanding ? (
+              <NavPatientLinks
+                activePage={activePage}
+                authUser={authUser}
+                onNavigate={navigateTo}
+              />
+            ) : null}
+          </nav>
+        )}
 
         <div className="flex-1 min-w-1" />
 
@@ -112,6 +108,7 @@ export const NavBar: React.FC = () => {
         <NavUserControls
           authUser={authUser}
           isSuperAdmin={isSuperAdmin}
+          isPlatformDashboard={activePage === "super-admin-dashboard" || isPlatformLanding}
           tenant={tenant}
           onSetTenantId={setTenantId}
           onNavigateTo={navigateTo}
@@ -120,6 +117,20 @@ export const NavBar: React.FC = () => {
           avatarRef={avatarRef}
         />
       </div>
+
+      {isAdminPage && (
+        <div className="hidden md:block border-t border-stone-200/60 bg-white/40">
+          <nav className="max-w-7xl mx-auto px-4 sm:px-6 overflow-x-auto scrollbar-hide" aria-label="Main navigation">
+            <NavAdminLinks
+              activePage={activePage}
+              adminTab={adminTab}
+              activePrimaryGroup={activePrimaryGroup}
+              adminStats={adminStats}
+              onAdminNav={handleAdminNav}
+            />
+          </nav>
+        </div>
+      )}
 
       {/* Secondary Sub-Navigation Bar for Doctor Admin */}
       {isAdminPage && activePage === "admin-dashboard" && (

@@ -1,7 +1,8 @@
 import React from "react";
 import type { HospitalTenantConfig } from "@core/types/tenant";
-import { Button, Card, Input, Textarea } from "../../../shared/ui";
+import { Button, Card, Textarea } from "../../../shared/ui";
 import { HospitalIdentityFields, type HospitalIdentityValues } from "./forms/HospitalIdentityFields";
+import { GoogleReviewLinkFields } from "./GoogleReviewLinkFields";
 
 interface HospitalProfileSectionProps {
   formData: HospitalTenantConfig;
@@ -110,47 +111,21 @@ export const HospitalProfileSection: React.FC<HospitalProfileSectionProps> = ({
         onChange={handleIdentityChange}
       />
 
-      {/* Google Maps & Business Review Link */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-        <Input
-          label="Direct Google Maps Review URL (Write Review Intent)"
-          value={formData.contact.googleReviewUrl || ""}
-          onChange={(e) =>
-            setFormData((p: HospitalTenantConfig) => ({
-              ...p,
-              contact: { ...p.contact, googleReviewUrl: e.target.value },
-            }))
-          }
-          placeholder="https://search.google.com/local/writereview?placeid=ChIJ..."
-          helperText="Opens when syncing approved patient feedback directly to Google Maps."
-        />
-        <Input
-          label="Google Place ID"
-          value={formData.contact.googlePlaceId || ""}
-          onChange={(e) =>
-            setFormData((p: HospitalTenantConfig) => ({
-              ...p,
-              contact: { ...p.contact, googlePlaceId: e.target.value },
-            }))
-          }
-          placeholder="ChIJN1t_tDeuEmsRUsoyG83frY4"
-        />
-      </div>
-
-      <Textarea
-        label="About Facility Overview (Patient Hero &amp; Bio)"
-        value={formData.branding.aboutHospitalText || ""}
-        onChange={(e) =>
-          setFormData((p: HospitalTenantConfig) => ({
-            ...p,
-            branding: {
-              ...p.branding,
-              aboutHospitalText: e.target.value,
-            },
+      <GoogleReviewLinkFields
+        reviewUrl={formData.contact.googleReviewUrl || ""}
+        placeId={formData.contact.googlePlaceId || ""}
+        onReviewUrlChange={(googleReviewUrl) =>
+          setFormData((previous) => ({
+            ...previous,
+            contact: { ...previous.contact, googleReviewUrl },
           }))
         }
-        rows={2}
-        placeholder="Describe the clinical heritage, methodology, and care principles of this facility..."
+        onPlaceIdChange={(googlePlaceId) =>
+          setFormData((previous) => ({
+            ...previous,
+            contact: { ...previous.contact, googlePlaceId },
+          }))
+        }
       />
 
       {/* Dynamic Legal & Policy Texts */}

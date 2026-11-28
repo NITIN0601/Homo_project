@@ -3,6 +3,7 @@ import type { RouteDefinition } from "./routeTypes";
 export const APP_ROUTES: RouteDefinition[] = [
   { path: "/", page: "home", title: "Home" },
   { path: "/about", page: "about", title: "About Clinic" },
+  { path: "/google-reviews", page: "google-reviews", title: "Google Reviews" },
   { path: "/appointments", page: "appointments", title: "Book Appointment" },
   { path: "/order-medicine", page: "order-medicine", title: "Pharmacy" },
   { path: "/cart", page: "cart-page", title: "Cart & Checkout" },

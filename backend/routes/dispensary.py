@@ -5,7 +5,8 @@ Handles remedy catalogue, stock quantities, restock thresholds, and supplier bat
 
 from typing import Any
 
-from core.security import require_admin_role
+from core.config import settings
+from core.security import get_current_user_optional, require_permission
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from schemas.dispensary import RestockRequest, UpdateInventoryItemRequest
 from services.data_store import (
@@ -22,17 +23,37 @@ from services.supabase_service import (
 router = APIRouter(tags=["Dispensary & Inventory"])
 
 
+def _assert_inventory_tenant(item: dict[str, Any], user: dict[str, Any]) -> None:
+    if user.get("role") == "super_admin" or (settings.USE_MOCK_DATA and user.get("role") == "admin"):
+        return
+    tenant_id = user.get("hospital_id")
+    item_tenant = item.get("hospitalId") or item.get("hospital_id")
+    if not isinstance(tenant_id, str) or not isinstance(item_tenant, str) or item_tenant != tenant_id:
+        raise HTTPException(status_code=403, detail="Inventory item is outside the assigned partner.")
+
+
 @router.get("/inventory", summary="Get dispensary inventory list (Priority 1: Supabase)")
 async def get_inventory_endpoint(
     request: Request,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    user: dict[str, Any] | None = Depends(get_current_user_optional),
 ):
+    if user and user.get("role") == "staff":
+        permissions = user.get("permissions")
+        if not isinstance(permissions, list) or "inventory.read" not in permissions:
+            raise HTTPException(status_code=403, detail="Tenant permission 'inventory.read' is required.")
     sb_items = await fetch_inventory_from_supabase()
     items = sb_items if sb_items else get_all_inventory()
-    hospital_id = getattr(request.state, "hospital_id", None)
-    if hospital_id and hospital_id != "default":
-        items = [i for i in items if (i.get("hospitalId") or i.get("hospital_id") or "default").lower() == hospital_id.lower()]
+    if user and user.get("role") != "super_admin":
+        hospital_id = user.get("hospital_id")
+    else:
+        hospital_id = getattr(request.state, "hospital_id", None)
+    if isinstance(hospital_id, str) and hospital_id and hospital_id != "default":
+        items = [
+            item for item in items
+            if (item.get("hospitalId") or item.get("hospital_id") or "").lower() == hospital_id.lower()
+        ]
     return items[offset : offset + limit]
 
 
@@ -40,9 +61,16 @@ async def get_inventory_endpoint(
 async def update_inventory_endpoint(
     item_id: str,
     payload: UpdateInventoryItemRequest,
-    user: dict[str, Any] = Depends(require_admin_role),
+    user: dict[str, Any] = Depends(require_permission("inventory.manage", allow_super_admin=True)),
 ):
     data = payload.model_dump(exclude_none=True)
+    inventory = await fetch_inventory_from_supabase()
+    if not inventory:
+        inventory = get_all_inventory()
+    existing = next((item for item in inventory if item.get("id") == item_id), None)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Inventory item not found")
+    _assert_inventory_tenant(existing, user)
     sb_updated = await update_inventory_item_in_supabase(item_id, data)
     local_updated = update_inventory_item(item_id, data)
     if not sb_updated and not local_updated:
@@ -54,8 +82,15 @@ async def update_inventory_endpoint(
 async def restock_inventory_endpoint(
     item_id: str,
     req: RestockRequest | None = None,
-    user: dict[str, Any] = Depends(require_admin_role),
+    user: dict[str, Any] = Depends(require_permission("inventory.manage", allow_super_admin=True)),
 ):
+    inventory = await fetch_inventory_from_supabase()
+    if not inventory:
+        inventory = get_all_inventory()
+    existing = next((item for item in inventory if item.get("id") == item_id), None)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Inventory item not found")
+    _assert_inventory_tenant(existing, user)
     qty = req.qty if req else 10
     updated = restock_inventory_item(item_id, qty)
     if not updated:

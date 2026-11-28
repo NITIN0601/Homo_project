@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from "react";
-import { useApp } from "@app/store";
+import { useNavigation } from "@app/store";
 import { STORAGE_KEYS, THEME_SHADOWS } from "../../../core/config";
 import { Button } from "../../../shared/ui/Button";
+import { Modal } from "../../../shared/ui/Modal";
 
 export const CookieConsentBanner: React.FC = () => {
-  const { navigateTo } = useApp();
+  const { navigateTo } = useNavigation();
   const [isVisible, setIsVisible] = useState(false);
   const [showPreferences, setShowPreferences] = useState(false);
   const [analyticsEnabled, setAnalyticsEnabled] = useState(true);
@@ -112,19 +113,19 @@ export const CookieConsentBanner: React.FC = () => {
 
       {/* Cookie Preferences Modal */}
       {showPreferences && (
-        <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-stone-900/75 backdrop-blur-sm animate-fadeIn">
-          <div
-            className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full shadow-2xl border border-stone-100 overflow-hidden text-xs"
-            style={{ maxHeight: "90dvh", display: "flex", flexDirection: "column" }}
-          >
-            <div className="px-6 py-4 bg-stone-900 text-white flex justify-between items-center">
-              <h3 className="font-extrabold text-sm flex items-center gap-2">
-                <span>🍪</span> Cookie Preferences
-              </h3>
-              <button onClick={() => setShowPreferences(false)} className="text-stone-400 hover:text-white">✕</button>
-            </div>
-
-            <div className="p-6 space-y-4 overflow-y-auto flex-1">
+        <Modal
+          isOpen
+          onClose={() => setShowPreferences(false)}
+          title="Cookie Preferences"
+          size="sm"
+          footer={
+            <>
+              <Button onClick={() => setShowPreferences(false)} variant="secondary" size="sm">Cancel</Button>
+              <Button onClick={handleSavePreferences} variant="primary" size="sm">Save Preferences →</Button>
+            </>
+          }
+        >
+            <div className="space-y-4 text-xs">
               <div className="space-y-3">
                 <div className="flex items-center justify-between p-3 bg-stone-50 rounded-2xl border border-stone-200">
                   <div>
@@ -169,25 +170,8 @@ export const CookieConsentBanner: React.FC = () => {
                 </div>
               </div>
 
-              <div className="pt-2 flex justify-end gap-2">
-                <Button
-                  onClick={() => setShowPreferences(false)}
-                  variant="secondary"
-                  size="sm"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={handleSavePreferences}
-                  variant="primary"
-                  size="sm"
-                >
-                  Save Preferences →
-                </Button>
-              </div>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </>
   );

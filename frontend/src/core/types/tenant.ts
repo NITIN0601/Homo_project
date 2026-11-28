@@ -49,6 +49,9 @@ export interface DoctorAvailability {
 
 export interface HospitalDoctor {
   id?: string;
+  calendarId?: string | null;
+  isActive?: boolean;
+  isPrimary?: boolean;
   name: string;
   title: string;
   regNo: string;
@@ -101,6 +104,12 @@ export interface HospitalFeatures {
   allowDoctorCustomBio?: boolean;        // Super admin allows doctor custom bio to appear on patient pages
   allowDoctorSpecialties?: boolean;      // Super admin allows doctor specialties to display to patients
   allowDoctorDirectContact?: boolean;    // Super admin allows doctor direct phone/email to display to patients
+}
+
+export interface AdminCustomizationPolicy {
+  enabled: boolean;
+  sections: ("hospital" | "doctor" | "branding")[];
+  features: (keyof HospitalFeatures)[];
 }
 
 export interface HospitalLegal {
@@ -226,6 +235,8 @@ export interface HospitalTenantConfig {
   contact: HospitalContact;
   branding: HospitalBranding;
   features: HospitalFeatures;
+  featureLimits?: Partial<HospitalFeatures>;
+  adminCustomization?: AdminCustomizationPolicy;
   legal?: HospitalLegal;
   deployment?: HospitalDeploymentConfig;
   llmConfig?: HospitalLLMConfig;

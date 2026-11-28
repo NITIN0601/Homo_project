@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { useApp } from "../../../app/store/AppContext";
+import { useAuth, useClinical } from "../../../app/store";
 import { useTenant } from "../../../core/tenancy/branding/ThemeProvider";
 import type { ConsultationInvoice } from "@core/types";
 import { HOSPITAL, DOCTOR, INDIAN_BANKS } from "../../../core/config";
@@ -24,8 +24,8 @@ export const PayConsultationModal: React.FC<PayConsultationModalProps> = ({
   onClose,
   onPaymentSubmitted,
 }) => {
-  const { state, submitConsultationPayment } = useApp();
-  const { authUser } = state;
+  const { authUser } = useAuth();
+  const { submitConsultationPayment } = useClinical();
   const { tenant } = useTenant();
 
   const [paymentMethodTab, setPaymentMethodTab] = useState<"upi" | "card" | "netbanking">("upi");

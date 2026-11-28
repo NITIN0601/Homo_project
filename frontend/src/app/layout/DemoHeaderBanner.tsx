@@ -1,15 +1,15 @@
 import React, { useState } from "react";
-import { useApp } from "../store/AppContext";
+import { useAuth, useNavigation } from "../store";
 import { useTenant } from "../../core/tenancy/branding/ThemeProvider";
 import { useHospital } from "../../core/tenancy/context/useHospital";
 import { MOCK_ACCOUNTS } from "../../mocks";
 import { DEMO_CREDENTIALS, DEV_PORTS } from "../../core/config";
 
 export const DemoHeaderBanner: React.FC = () => {
-  const { state, login, logout, navigateTo } = useApp();
+  const { authUser, login, logout } = useAuth();
+  const { activePage, navigateTo } = useNavigation();
   const { tenant } = useTenant();
   const hospital = useHospital();
-  const { authUser, activePage } = state;
   const [collapsed, setCollapsed] = useState(false);
 
   const port = typeof window !== "undefined" ? window.location.port : "";

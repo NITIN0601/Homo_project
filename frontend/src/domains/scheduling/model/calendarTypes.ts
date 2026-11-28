@@ -6,6 +6,7 @@ export interface CalendarPickerProps {
   bookedDates?: string[];
   /** Admin Interactive Range Selection Mode */
   adminMode?: boolean;
+  doctorId?: string;
   startDate?: string;
   endDate?: string;
   onSelectRange?: (startDate: string, endDate: string) => void;

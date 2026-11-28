@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { BlockedCalendarDate, BookedAppointment } from "@core/types";
+import type { BlockDateTimeConfig } from "../modals/BlockDateModal";
 import type {
   UserTimezoneInfo,
   HospitalTimeInfo,
@@ -18,24 +19,25 @@ export interface SchedulingContextValue {
     date: string,
     reason: string,
     type?: "ooo" | "holiday" | "leave",
-    timeConfig?: { allDay?: boolean; startTime?: string; endTime?: string; slots?: string[] }
-  ) => void;
+    timeConfig?: BlockDateTimeConfig
+  ) => Promise<void>;
   blockDateRange: (
     startDate: string,
     endDate: string,
     reason: string,
     type?: "ooo" | "holiday" | "leave",
-    timeConfig?: { allDay?: boolean; startTime?: string; endTime?: string; slots?: string[] }
-  ) => void;
-  unblockDate: (idOrDate?: string, date?: string) => void;
+    timeConfig?: BlockDateTimeConfig
+  ) => Promise<void>;
+  unblockDate: (idOrDate?: string, date?: string) => Promise<void>;
   updateBlockedDate: (
     target: { id?: string; date?: string },
     updates: Partial<BlockedCalendarDate>
-  ) => void;
+  ) => Promise<void>;
   isDateBlocked: (date: string) => BlockedCalendarDate | undefined;
   isSlotBlocked: (date: string, slot24: string) => BlockedCalendarDate | undefined;
   getBlockedEntriesForDate: (date: string) => BlockedCalendarDate[];
-  bookAppointment: (apt: BookedAppointment) => void;
+  bookAppointment: (apt: BookedAppointment) => Promise<BookedAppointment>;
+  recordAppointment: (apt: BookedAppointment) => void;
   cancelAppointment: (id: string) => void;
   updateAppointmentStatus: (id: string, status: BookedAppointment["status"]) => void;
   getBookedSlotsForDate: (dateYMD: string) => string[];

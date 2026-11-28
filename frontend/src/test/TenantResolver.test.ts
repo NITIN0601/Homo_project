@@ -1,9 +1,62 @@
 import { describe, it, expect } from "vitest";
-import { resolveActiveHospitalTenant } from "../core/tenancy/identity/tenantResolver";
+import { resolveActiveHospitalTenant, resolveTenantFromConfigs } from "../core/tenancy/identity/tenantResolver";
 import { HOSPITAL_TENANTS, DEFAULT_HOSPITAL_TENANT, getHospitalTenantById } from "../core/config/tenants";
 
 describe("Phase 2: Multi-Hospital Tenant Resolution & Isolation", () => {
   describe("Option A: Domain / Subdomain Resolution", () => {
+    it("resolves backend tenant configuration by custom domain and tenant slug subdomain", () => {
+      const clinic = {
+        ...DEFAULT_HOSPITAL_TENANT,
+        id: "clinic-a",
+        slug: "clinic-a",
+        domain: "clinic-a.example.com",
+        subdomains: ["clinic-a"],
+      };
+
+      expect(resolveTenantFromConfigs([clinic], { hostname: "clinic-a.example.com" })).toBe(clinic);
+      expect(resolveTenantFromConfigs([clinic], { hostname: "clinic-a.platform.example" })).toBe(clinic);
+    });
+
+    it("prefers an exact custom domain over another tenant's matching subdomain alias", () => {
+      const aliasTenant = {
+        ...DEFAULT_HOSPITAL_TENANT,
+        id: "legacy",
+        slug: "legacy",
+        domain: "legacy.example.com",
+        subdomains: ["clinic"],
+      };
+      const exactTenant = {
+        ...DEFAULT_HOSPITAL_TENANT,
+        id: "clinic-a",
+        slug: "clinic-a",
+        domain: "clinic-a.example.com",
+        subdomains: ["clinic-a"],
+      };
+
+      expect(resolveTenantFromConfigs([aliasTenant, exactTenant], { hostname: "clinic-a.example.com" }))
+        .toBe(exactTenant);
+    });
+
+    it("does not treat a shorter legacy alias as a tenant slug subdomain", () => {
+      const aliasTenant = {
+        ...DEFAULT_HOSPITAL_TENANT,
+        id: "legacy",
+        slug: "legacy",
+        domain: "legacy.example.com",
+        subdomains: ["clinic"],
+      };
+      const clinic = {
+        ...DEFAULT_HOSPITAL_TENANT,
+        id: "clinic-a",
+        slug: "clinic-a",
+        domain: undefined,
+        subdomains: ["clinic-a"],
+      };
+
+      expect(resolveTenantFromConfigs([aliasTenant, clinic], { hostname: "clinic-a.platform.example" }))
+        .toBe(clinic);
+    });
+
     it("resolves agastya tenant when hostname contains agastya", () => {
       const tenant = resolveActiveHospitalTenant({ hostname: "agastya.homoeoclinic.com" });
       expect(tenant.id).toBe("agastya");

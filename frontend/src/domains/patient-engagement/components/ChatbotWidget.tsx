@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { useApp } from "@app/store";
+import { useAuth, useNavigation, useScheduling } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import type { HospitalTenantConfig } from "@core/types/tenant";
 import {
@@ -394,9 +394,10 @@ const now = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "
 
 // ─── ChatbotWidget ────────────────────────────────────────────────────────────
 export const ChatbotWidget: React.FC = () => {
-  const { state, navigateTo, userTimezone } = useApp();
+  const { authUser } = useAuth();
+  const { navigateTo } = useNavigation();
+  const { userTimezone } = useScheduling();
   const { tenant } = useTenant();
-  const { authUser } = state;
   const patientName = authUser?.name ?? "Patient";
   const botName = tenant?.shortName ? `${tenant.shortName}Bot` : "HospitalBot";
   const hospitalName = tenant?.name || HOSPITAL.NAME;
@@ -625,7 +626,7 @@ export const ChatbotWidget: React.FC = () => {
             </div>
 
             {/* Messages body */}
-            <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-stone-50/50">
+            <div className="flex-1 min-h-0 p-4 overflow-y-auto overscroll-contain space-y-3 bg-stone-50/50">
               {messages.map((msg) => {
                 const isBot = msg.sender === "bot";
                 const { preview, details, hasMore } = isBot
@@ -716,7 +717,7 @@ export const ChatbotWidget: React.FC = () => {
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 placeholder={`Ask ${botName} anything…`}
-                className="flex-1 rounded-xl border border-stone-200 px-3 py-2 text-xs bg-stone-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none"
+                className="flex-1 min-w-0 rounded-xl border border-stone-200 px-3 py-2 text-xs bg-stone-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 outline-none"
                 aria-label={`Message ${botName}`}
               />
               <button

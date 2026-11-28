@@ -3,53 +3,69 @@ import { Modal } from "../../../shared/ui";
 import { formatDateWithWeekday } from "../../../shared/utils/format";
 import type { BlockedDateEntry } from "../model/schedulingTypes";
 import { BLOCKING_REASON_TEMPLATES } from "../model/calendarConstants";
+import { useToast } from "@shared/ui";
 
 interface InspectBlockedDateModalProps {
   entry: BlockedDateEntry | null;
   isOpen: boolean;
   onClose: () => void;
-  onUnblock: (entry: BlockedDateEntry) => void;
+  onUnblock: (entry: BlockedDateEntry) => void | Promise<void>;
   onSaveNotice: (
     id: string | undefined,
     date: string | undefined,
     updates: { reason?: string; type?: "ooo" | "holiday" | "leave" }
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 const InspectModalBody: React.FC<{
   entry: BlockedDateEntry;
   onClose: () => void;
-  onUnblock: (entry: BlockedDateEntry) => void;
+  onUnblock: InspectBlockedDateModalProps["onUnblock"];
   onSaveNotice: InspectBlockedDateModalProps["onSaveNotice"];
 }> = ({ entry, onClose, onUnblock, onSaveNotice }) => {
   const [editInspectReason, setEditInspectReason] = useState(entry.reason || "");
   const [editInspectType, setEditInspectType] = useState<"ooo" | "holiday" | "leave">(entry.type || "ooo");
   const [inspectSaveSuccess, setInspectSaveSuccess] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const toast = useToast();
 
-  const handleSave = () => {
-    if (!editInspectReason.trim()) return;
+  const handleSave = async () => {
+    if (!editInspectReason.trim() || saving) return;
     const updates = { reason: editInspectReason.trim(), type: editInspectType };
-    onSaveNotice(entry.id, entry.date, updates);
-    setInspectSaveSuccess(true);
-    setTimeout(() => {
-      setInspectSaveSuccess(false);
-    }, 3500);
+    setSaving(true);
+    try {
+      await onSaveNotice(entry.id, entry.date, updates);
+      setInspectSaveSuccess(true);
+      setTimeout(() => setInspectSaveSuccess(false), 3500);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Calendar notice could not be updated.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <Modal
       isOpen={true}
       onClose={onClose}
-      title="Blocked Schedule Details & Patient Notice"
-      subtitle="Manage Doctor Availability and update the notice displayed to patients"
+      title="Blocked Schedule Details"
+      subtitle="Manage doctor availability and the private staff notice"
       size="md"
       footer={
         <div className="flex items-center justify-between gap-2 w-full">
           <button
             type="button"
-            onClick={() => {
-              onUnblock(entry);
-              onClose();
+            disabled={saving}
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await onUnblock(entry);
+                onClose();
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Calendar block could not be removed.");
+              } finally {
+                setSaving(false);
+              }
             }}
             className="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold transition-colors cursor-pointer text-xs active:scale-95"
           >
@@ -67,7 +83,7 @@ const InspectModalBody: React.FC<{
             <button
               type="button"
               onClick={handleSave}
-              disabled={!editInspectReason.trim()}
+              disabled={!editInspectReason.trim() || saving}
               className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold transition-colors cursor-pointer text-xs active:scale-95 shadow-sm flex items-center gap-1.5"
             >
               <span>💾</span> Save Changes
@@ -79,7 +95,7 @@ const InspectModalBody: React.FC<{
       <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 text-xs">
         {inspectSaveSuccess && (
           <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 font-bold flex items-center gap-2 animate-fadeIn">
-            <span>✓</span> Notice updated successfully! Live schedule reflects changes immediately.
+            <span>✓</span> Staff notice saved successfully.
           </div>
         )}
 

@@ -14,6 +14,7 @@ export interface ClinicalContextValue {
   addVisitSummary: (patientId: string, visit: VisitSummaryRecord) => void;
   updatePatientMedicalFile: (patientId: string, updates: Partial<PatientMedicalFile>) => void;
   updateInventory: (item: InventoryItem) => void;
+  replaceInventory: (inventory: InventoryItem[]) => void;
   postConsultationInvoice: (invoice: ConsultationInvoice) => void;
   submitConsultationPayment: (
     invoiceId: string,

@@ -4,11 +4,47 @@ Scheduling & Appointment Request Schemas.
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 
 class AppointmentStatusUpdate(BaseModel):
     status: Literal["Confirmed", "Pending", "Cancelled", "Completed", "No-Show", "In Consultation"]
+
+
+class AppointmentDoctorAssignment(BaseModel):
+    doctor_id: str = Field(..., min_length=1)
+
+
+class BlockedCalendarDateRequest(BaseModel):
+    id: str | None = None
+    hospitalId: str = Field(..., min_length=1)
+    doctorId: str | None = None
+    date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    reason: str = Field(..., min_length=1)
+    type: Literal["ooo", "holiday", "leave"] = "ooo"
+    allDay: bool = True
+    startTime: str | None = None
+    endTime: str | None = None
+    slots: list[str] = Field(default_factory=list)
+    createdAt: str | None = None
+
+
+class BlockNoticeUpdate(BaseModel):
+    reason: str = Field(..., min_length=1)
+    type: Literal["ooo", "holiday", "leave"]
+
+
+class AvailableConsultationSlot(BaseModel):
+    date: str
+    slot: str
+    start_time: str
+    available_doctor_ids: list[str]
+    available_capacity: int
+
+
+class SchedulingAvailabilityResponse(BaseModel):
+    hospital_id: str
+    slots: list[AvailableConsultationSlot]
 
 
 class DirectAppointmentCreateRequest(BaseModel):
@@ -26,6 +62,13 @@ class DirectAppointmentCreateRequest(BaseModel):
     status: Literal["Confirmed", "Pending", "Cancelled", "Completed", "No-Show"] = "Confirmed"
     chiefReason: str | None = None
     description: str | None = None
+    notes: str | None = None
+
+
+class BookingPolicyAcceptance(BaseModel):
+    version: str = Field(..., min_length=64, max_length=64)
+    terms_accepted: StrictBool
+    privacy_accepted: StrictBool
 
 
 class BookAppointmentRequest(BaseModel):
@@ -48,6 +91,7 @@ class BookAppointmentRequest(BaseModel):
     user_time: str | None = Field(default=None, description="Patient time in patient local timezone")
     user_timezone: str | None = Field(default=None, description="Patient local IANA timezone e.g. America/New_York")
     consultation_type: str | None = Field(default=None, description="Consultation type e.g. Online Tele-Consultation")
+    policy_acceptance: BookingPolicyAcceptance | None = None
 
 
 class DoctorSummary(BaseModel):
@@ -61,6 +105,8 @@ class DoctorSummary(BaseModel):
     is_active: bool = True
     calendar_id: str | None = None
     is_primary: bool = False
+    consultation_fee: float | None = None
+    availability: dict = Field(default_factory=dict)
 
 
 class ContinuityPreferenceResponse(BaseModel):

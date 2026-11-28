@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useId } from "react";
 import type { HospitalTenantConfig, HospitalDoctor, HospitalFeatures } from "@core/types/tenant";
 import { Modal } from "../../../shared/ui/Modal";
 import { Button } from "../../../shared/ui/Button";
@@ -31,6 +31,8 @@ import { DoctorCredentialsStep } from "../components/DoctorCredentialsStep";
 import { FacilityScheduleStep } from "../components/FacilityScheduleStep";
 import { FacilityGovernanceStep } from "../components/FacilityGovernanceStep";
 import { FacilityLegalStep } from "../components/FacilityLegalStep";
+import { GoogleReviewLinkFields } from "../components/GoogleReviewLinkFields";
+import { isValidGoogleReviewUrl } from "../../../core/tenancy/googleReviewLinks";
 
 export type { OnboardFormState, OnboardHospitalModalProps };
 
@@ -46,10 +48,13 @@ const getInitialFormState = (): OnboardFormState => {
   return {
     hospitalName: "",
     hospitalSlug: "",
+    domain: "",
     facilityType: "hospital",
     tagline: "",
     phone: DEFAULT_FACILITY_CONFIG.defaultPhone,
     email: DEFAULT_FACILITY_CONFIG.defaultEmail,
+    googleReviewUrl: "",
+    googlePlaceId: "",
     country: "India",
     state: "Karnataka",
     city: "Bengaluru",
@@ -62,8 +67,8 @@ const getInitialFormState = (): OnboardFormState => {
     logoUrl: DEFAULT_FACILITY_CONFIG.defaultLogoUrl || "/generic-hospital-logo.svg",
     bannerUrl: DEFAULT_FACILITY_CONFIG.defaultBannerUrl || "/assets/banner.jpg",
     aboutHospitalText: defaultTemplates.aboutHospitalText,
-    termsConditionsText: defaultTemplates.termsConditionsText,
-    privacyPolicyText: defaultTemplates.privacyPolicyText,
+    termsConditionsText: "",
+    privacyPolicyText: "",
     emergencyNotice: defaultTemplates.emergencyNotice,
     doctorName: "",
     doctorEmail: "",
@@ -80,6 +85,7 @@ const getInitialFormState = (): OnboardFormState => {
     availableDays: "Monday – Saturday",
     sundayPolicy: "Prior Appointment Only",
     features: { ...DEFAULT_NEW_TENANT_FEATURES },
+    adminCustomization: { enabled: false, sections: [], features: [] },
   };
 };
 
@@ -96,10 +102,13 @@ const getFormStateFromTenant = (t: HospitalTenantConfig): OnboardFormState => {
   return {
     hospitalName: t.name || "",
     hospitalSlug: t.id || "",
+    domain: t.domain || "",
     facilityType,
     tagline: t.tagline || "",
     phone: t.contact?.phone || DEFAULT_FACILITY_CONFIG.defaultPhone,
     email: t.contact?.email || DEFAULT_FACILITY_CONFIG.defaultEmail,
+    googleReviewUrl: t.contact?.googleReviewUrl || "",
+    googlePlaceId: t.contact?.googlePlaceId || "",
     country: t.contact?.address?.country || "India",
     state: t.contact?.address?.state || "Karnataka",
     city: t.contact?.address?.city || "Bengaluru",
@@ -112,8 +121,8 @@ const getFormStateFromTenant = (t: HospitalTenantConfig): OnboardFormState => {
     logoUrl: t.branding?.logoUrl || "/generic-hospital-logo.svg",
     bannerUrl: t.branding?.bannerUrl || "/assets/banner.jpg",
     aboutHospitalText: t.branding?.aboutHospitalText || fallbackTemplates.aboutHospitalText,
-    termsConditionsText: t.legal?.termsConditionsText || fallbackTemplates.termsConditionsText,
-    privacyPolicyText: t.legal?.privacyPolicyText || fallbackTemplates.privacyPolicyText,
+    termsConditionsText: t.legal?.termsConditionsText || "",
+    privacyPolicyText: t.legal?.privacyPolicyText || "",
     emergencyNotice: t.legal?.emergencyNotice || fallbackTemplates.emergencyNotice,
     doctorName: t.doctor?.name || "",
     doctorEmail: t.doctor?.email || "",
@@ -132,6 +141,7 @@ const getFormStateFromTenant = (t: HospitalTenantConfig): OnboardFormState => {
     availableDays: t.hours?.availableDays || "Monday – Saturday",
     sundayPolicy: (t.hours?.sundayPolicy as any) || "Prior Appointment Only",
     features: { ...t.features },
+    adminCustomization: t.adminCustomization || { enabled: false, sections: [], features: [] },
   };
 };
 
@@ -143,6 +153,7 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
   onOnboard,
 }) => {
   const toast = useToast();
+  const formId = useId();
   const isEditing = Boolean(initialTenant);
   const [form, setForm] = useState<OnboardFormState>(() =>
     initialTenant ? getFormStateFromTenant(initialTenant) : getInitialFormState()
@@ -230,18 +241,7 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
   };
 
   const handleFeatureToggle = (key: keyof HospitalFeatures, value: boolean) => {
-    setForm((prev) => {
-      const nextFeatures = { ...prev.features, [key]: value };
-      if (key === "enableOnlinePayments") {
-        nextFeatures.enableCustomerPayments = value;
-      } else if (key === "enableCustomerPayments") {
-        nextFeatures.enableOnlinePayments = value;
-      }
-      return {
-        ...prev,
-        features: nextFeatures,
-      };
-    });
+    setForm((prev) => ({ ...prev, features: { ...prev.features, [key]: value } }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -262,6 +262,19 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
     }
     if (slugError) {
       toast.error(slugError);
+      return;
+    }
+    const tenantDomain = form.domain.trim().toLowerCase().replace(/\.$/, "");
+    if (
+      tenantDomain &&
+      (tenantDomain.length > 253 ||
+        !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/.test(tenantDomain))
+    ) {
+      toast.error("Enter a valid custom domain without a URL scheme or path.");
+      return;
+    }
+    if (!isValidGoogleReviewUrl(form.googleReviewUrl)) {
+      toast.error("Enter a valid HTTPS Google review link or leave it blank.");
       return;
     }
 
@@ -292,7 +305,7 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
       const newTenant: HospitalTenantConfig = {
         id: cleanSlug,
         slug: cleanSlug,
-        domain: `${cleanSlug}.ehr.local`,
+        domain: tenantDomain || undefined,
         subdomains: [cleanSlug],
         name: cleanHospitalName,
         facilityType: form.facilityType || "hospital",
@@ -324,7 +337,8 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
             country: sanitizeText(form.country, 60) || "India",
           },
           mapsUrl: `https://maps.google.com/?q=${encodeURIComponent(`${cleanHospitalName} ${form.city}`)}`,
-          googleReviewUrl: "",
+          googleReviewUrl: form.googleReviewUrl.trim(),
+          googlePlaceId: form.googlePlaceId.trim(),
         },
         branding: {
           primaryColor: form.primaryColor,
@@ -342,6 +356,8 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
             `${cleanHospitalName} provides comprehensive patient consultations and evidence-based clinical care.`,
         },
         features: form.features,
+        featureLimits: form.features,
+        adminCustomization: form.adminCustomization,
         legal: {
           termsConditionsText: form.termsConditionsText,
           privacyPolicyText: form.privacyPolicyText,
@@ -352,6 +368,8 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
 
       await onOnboard(newTenant, doctorConfig, form.features);
       setForm(getInitialFormState());
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the hospital.");
     } finally {
       setIsSubmitting(false);
     }
@@ -368,8 +386,27 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
           ? "Update hospital branding, lead physician credentials, and access permissions."
           : "Configure hospital branding, lead physician credentials, and access permissions."
       }
+      footer={
+        <>
+          <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={isSubmitting}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            variant="primary"
+            size="md"
+            disabled={isSubmitting || !!slugError}
+            className="bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
+          >
+            {isSubmitting
+              ? isEditing ? "Saving Changes..." : "Provisioning & Emailing..."
+              : isEditing ? "💾 Save Changes" : "Provision Hospital & Email Doctor →"}
+          </Button>
+        </>
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-6 py-2">
+      <form id={formId} onSubmit={handleSubmit} className="space-y-6 py-2">
         <FacilityDetailsStep
           form={form}
           updateField={updateField}
@@ -382,6 +419,21 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
           slugError={slugError}
           isEditing={isEditing}
         />
+
+        <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4">
+          <div>
+            <h3 className="text-sm font-bold text-stone-900">Google Business Profile</h3>
+            <p className="mt-1 text-xs text-stone-500">
+              Optional. Add the clinic-specific review link during onboarding.
+            </p>
+          </div>
+          <GoogleReviewLinkFields
+            reviewUrl={form.googleReviewUrl}
+            placeId={form.googlePlaceId}
+            onReviewUrlChange={(value) => updateField("googleReviewUrl", value)}
+            onPlaceIdChange={(value) => updateField("googlePlaceId", value)}
+          />
+        </section>
 
         <FacilityScheduleStep
           form={form}
@@ -399,6 +451,7 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
         <FacilityGovernanceStep
           form={form}
           handleFeatureToggle={handleFeatureToggle}
+          updatePolicy={(policy) => updateField("adminCustomization", policy)}
         />
 
         <FacilityBrandingStep
@@ -412,27 +465,6 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
           updateField={updateField}
         />
 
-        {/* Actions */}
-        <div className="pt-4 border-t border-stone-100 flex items-center justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={isSubmitting}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            size="md"
-            disabled={isSubmitting || !!slugError}
-            className="bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer"
-          >
-            {isSubmitting
-              ? isEditing
-                ? "Saving Changes..."
-                : "Provisioning & Emailing..."
-              : isEditing
-                ? "💾 Save Changes"
-                : "Provision Hospital & Email Doctor →"}
-          </Button>
-        </div>
       </form>
     </Modal>
   );

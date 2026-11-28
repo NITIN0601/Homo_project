@@ -1,10 +1,10 @@
-import React, { useEffect, useRef } from "react";
+import React from "react";
 import { useCart } from "../model/cartStore";
 import { useNavigation } from "@app/router/NavigationContext";
 import type { CartItem } from "@core/types";
-import { THEME_GRADIENTS, THEME_COLORS, calculateOrderPricing } from "../../../core/config";
+import { THEME_GRADIENTS, calculateOrderPricing } from "../../../core/config";
 import { formatINR } from "../../../shared/utils/format";
-import { Button, Badge } from "../../../shared/ui";
+import { Modal, Button, Badge } from "../../../shared/ui";
 
 // ─── Single line item ─────────────────────────────────────────────────────────
 const DrawerItem: React.FC<{ item: CartItem }> = ({ item }) => {
@@ -95,23 +95,7 @@ const DrawerItem: React.FC<{ item: CartItem }> = ({ item }) => {
 export const CartDrawer: React.FC = () => {
   const { isCartOpen, cart, cartSubtotalINR, closeCart } = useCart();
   const { navigateTo } = useNavigation();
-  const panelRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
   const pricing = calculateOrderPricing(cartSubtotalINR);
-
-  // Close on Escape
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isCartOpen) closeCart();
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [isCartOpen, closeCart]);
-
-  // Auto-focus close button when drawer opens
-  useEffect(() => {
-    if (isCartOpen) setTimeout(() => closeRef.current?.focus(), 60);
-  }, [isCartOpen]);
 
   const handleViewFullCart = () => {
     closeCart();
@@ -119,77 +103,24 @@ export const CartDrawer: React.FC = () => {
   };
 
   return (
-    <>
-      {/* ── Backdrop ─────────────────────────────────────── */}
-      <div
-        className="fixed inset-0 z-50 transition-opacity duration-300"
-        style={{
-          background: THEME_COLORS.BLACK_ALPHA_35,
-          opacity: isCartOpen ? 1 : 0,
-          pointerEvents: isCartOpen ? "auto" : "none",
-        }}
-        onClick={closeCart}
-        aria-hidden="true"
-      />
-
-      {/* ── Slide-over panel ─────────────────────────────── */}
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Cart preview"
-        className="fixed top-0 right-0 h-full z-50 flex flex-col bg-white
-          shadow-2xl transition-transform duration-300 ease-out"
-        style={{
-          width: "min(400px, 100vw)",
-          transform: isCartOpen ? "translateX(0)" : "translateX(100%)",
-        }}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-stone-100">
-          <div className="flex items-center gap-2">
+    <Modal
+      isOpen={isCartOpen}
+      onClose={closeCart}
+      presentation="drawer"
+      ariaLabel="Cart preview"
+      size="sm"
+      className="max-w-[400px]"
+      title={
+          <span className="flex items-center gap-2">
             <span className="text-xl" role="img" aria-label="Cart">🛒</span>
-            <h2 className="font-bold text-stone-800 text-base">Your Cart</h2>
+            <span>Your Cart</span>
             <Badge variant="success" size="sm">
               {cart.reduce((s, c) => s + c.quantity, 0)}
             </Badge>
-          </div>
-          <button
-            ref={closeRef}
-            id="cart-drawer-close"
-            onClick={closeCart}
-            className="touch-target rounded-xl text-stone-500 hover:text-stone-700 hover:bg-stone-100
-              transition-colors focus-visible:ring-2 focus-visible:ring-sage-500 focus-visible:outline-none"
-            aria-label="Close cart"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24"
-              fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
-
-        {/* Cart items list */}
-        <div className="flex-1 overflow-y-auto px-5 py-2">
-          {cart.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-full gap-4 text-center py-12">
-              <span className="text-5xl" role="img" aria-label="Empty basket">🧺</span>
-              <p className="text-stone-500 font-medium text-sm">Your cart is empty.</p>
-              <p className="text-stone-500 text-xs">Browse remedies to add items.</p>
-            </div>
-          ) : (
-            <ul aria-label="Cart items">
-              {cart.map((item) => (
-                <DrawerItem key={item.medicine.id} item={item} />
-              ))}
-            </ul>
-          )}
-        </div>
-
-        {/* Footer — subtotal + CTA */}
-        {cart.length > 0 && (
-          <div className="px-5 py-4 border-t border-stone-100 space-y-3">
+          </span>
+      }
+      footer={cart.length > 0 ? (
+          <div className="w-full space-y-3">
             <div className="flex justify-between text-sm">
               <span className="text-stone-500">Subtotal</span>
               <span className="font-bold text-stone-800">
@@ -225,9 +156,20 @@ export const CartDrawer: React.FC = () => {
               Continue Shopping
             </Button>
           </div>
-        )}
-      </div>
-    </>
+      ) : undefined}
+    >
+      {cart.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-4 text-center py-12">
+          <span className="text-5xl" role="img" aria-label="Empty basket">🧺</span>
+          <p className="text-stone-500 font-medium text-sm">Your cart is empty.</p>
+          <p className="text-stone-500 text-xs">Browse remedies to add items.</p>
+        </div>
+      ) : (
+        <ul aria-label="Cart items">
+          {cart.map((item) => <DrawerItem key={item.medicine.id} item={item} />)}
+        </ul>
+      )}
+    </Modal>
   );
 };
 

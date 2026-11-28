@@ -4,8 +4,9 @@ Handles user registration, login, JWT token issuance, and OTP verification.
 """
 
 from core.config import settings
+from core.dependencies import limiter
 from core.security import create_access_token, require_admin_role, revoke_token, verify_access_token
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from schemas.auth import (
     AcceptGoogleInviteRequest,
     GoogleAuthRequest,
@@ -14,6 +15,7 @@ from schemas.auth import (
     RegisterRequest,
     SendOtpRequest,
     VerifyInviteRequest,
+    VerifyMfaRequest,
     VerifyOtpRequest,
 )
 from services.auth_service import (
@@ -26,18 +28,28 @@ from services.auth_service import (
     register_user,
     verify_otp_code,
 )
-from services.hospital_service import get_hospital
+from services.hospital_service import get_all_hospitals, get_hospital
 from services.notification_service import send_user_invite_notification
+from services.team_service import (
+    authenticate_database_user,
+    claim_invitation,
+    create_invited_user_session,
+    create_invitation,
+    verify_mfa_challenge,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication & Identity"])
 
 
 @router.post("/login", summary="Validate user email and password")
-async def login_user_endpoint(req: LoginRequest):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def login_user_endpoint(request: Request, req: LoginRequest):
     """
     Validates email format, verifies salted PBKDF2 hash, returns JWT token + profile.
     """
     try:
+        if not settings.USE_MOCK_DATA:
+            return await authenticate_database_user(req.email, req.password, req.hospital_id)
         profile, token = authenticate_user(req.email, req.password)
         return {
             "status": "success",
@@ -46,15 +58,23 @@ async def login_user_endpoint(req: LoginRequest):
         }
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(ve))
+    except TeamServiceError:
+        raise HTTPException(status_code=503, detail="Authentication storage is unavailable.")
 
 
 @router.post("/admin-login", summary="Dedicated Doctor Practice Console Administrator Login")
-async def admin_login_endpoint(req: LoginRequest):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def admin_login_endpoint(request: Request, req: LoginRequest):
     """
     Authenticates doctor / administrative staff only. Prevents patients from accessing Practice Console.
     """
     try:
-        profile, token = authenticate_user(req.email, req.password)
+        if settings.USE_MOCK_DATA:
+            profile, token = authenticate_user(req.email, req.password)
+            result = {"status": "success", "token": token, "profile": profile}
+        else:
+            result = await authenticate_database_user(req.email, req.password, req.hospital_id)
+            profile = result["profile"]
         if profile.get("role") not in ("admin", "super_admin"):
             hospital = get_hospital(profile.get("hospital_id"))
             facility_type = hospital.get("facilityType", "hospital")
@@ -63,22 +83,22 @@ async def admin_login_endpoint(req: LoginRequest):
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Access Denied: This portal requires verified {facility_label.lower()} administrative credentials.",
             )
-        return {
-            "status": "success",
-            "portal": "admin_console",
-            "token": token,
-            "profile": profile,
-        }
+        return {**result, "portal": "admin_console"}
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(ve))
+    except TeamServiceError:
+        raise HTTPException(status_code=503, detail="Authentication storage is unavailable.")
 
 
 @router.post("/google", summary="Google OAuth Authentication (Scoped for Admin vs Patient)")
-async def google_auth_endpoint(req: GoogleAuthRequest):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def google_auth_endpoint(request: Request, req: GoogleAuthRequest):
     """
     Authenticates or provisions user via Google Identity without requiring password creation.
     Admin privileges are strictly granted ONLY to pre-authorized hospital doctor emails.
     """
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Google sign-in is unavailable until database-backed identity verification is configured.")
     try:
         profile, token, assigned_role = authenticate_or_register_google_user(
             email=req.email,
@@ -100,11 +120,17 @@ async def google_auth_endpoint(req: GoogleAuthRequest):
 
 
 @router.post("/register", summary="Register user with email validation and secure password hash")
-async def register_user_endpoint(req: RegisterRequest):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def register_user_endpoint(request: Request, req: RegisterRequest):
     """
     Registers a new patient account with RFC-compliant email checks and PBKDF2 encryption.
     STRICT SECURITY: Public registration is strictly forbidden from creating administrative or super_admin accounts.
     """
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Registration is unavailable until email, phone, and MFA verification are configured.",
+        )
     if req.role and req.role.strip().lower() in ("admin", "super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -139,15 +165,18 @@ async def register_user_endpoint(req: RegisterRequest):
 
 
 @router.post("/send-otp", summary="Send 6-digit verification code to email")
-async def send_otp_endpoint(req: SendOtpRequest):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def send_otp_endpoint(request: Request, req: SendOtpRequest):
     """
     Generates and records a 6-digit OTP code for email verification (valid 10 mins).
     """
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Email verification delivery is not configured.")
     try:
         _otp = generate_otp(req.email)
         return {
-            "success": True,
-            "message": f"Verification OTP code sent to {req.email}",
+            "status": "simulated",
+            "message": "Demo verification code generated; no message was delivered.",
             "expires_in_seconds": 600,
         }
     except ValueError as ve:
@@ -155,10 +184,13 @@ async def send_otp_endpoint(req: SendOtpRequest):
 
 
 @router.post("/verify-otp", summary="Verify 6-digit email code")
-async def verify_otp_endpoint(req: VerifyOtpRequest):
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def verify_otp_endpoint(request: Request, req: VerifyOtpRequest):
     """
-    Validates a 6-digit OTP. Accepts live generated OTP or demo fallback code 123456.
+    Validates a generated 6-digit OTP in mock mode.
     """
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Email verification is not configured.")
     try:
         is_valid = verify_otp_code(req.email, req.otp)
         return {"valid": is_valid}
@@ -172,17 +204,75 @@ async def invite_user_endpoint(
     current_user: dict = Depends(require_admin_role),
 ):
     """Admin / Super Admin: Creates secure onboarding invite token for doctors, staff, or patients."""
+    if req.role not in ("patient", "admin", "doctor", "staff"):
+        raise HTTPException(status_code=403, detail="This role cannot be invited through this endpoint.")
+    hospital_id = req.hospital_id.strip().lower()
+    if current_user.get("role") != "super_admin":
+        assigned = current_user.get("hospital_id")
+        if not isinstance(assigned, str) or not hospital_id or assigned.strip().lower() != hospital_id:
+            raise HTTPException(status_code=403, detail="Admin is not assigned to this hospital.")
+    hospital = next(
+        (item for item in get_all_hospitals() if str(item.get("id", "")).lower() == hospital_id),
+        None,
+    )
+    if not hospital:
+        raise HTTPException(status_code=404, detail="Hospital not found.")
     try:
-        hospital = get_hospital(req.hospital_id)
         h_name = hospital.get("name", settings.HOSPITAL_NAME)
         facility_type = hospital.get("facilityType", "hospital")
         facility_label = "Clinic" if facility_type == "clinic" else "Hospital"
 
+        if not settings.USE_MOCK_DATA:
+            if req.role == "patient":
+                raise HTTPException(status_code=503, detail="Patient account onboarding is not configured.")
+            if not req.role_id:
+                raise HTTPException(status_code=422, detail="Select a tenant role for this team member.")
+            if not req.send_email:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Email delivery is required to verify the invited email address.",
+                )
+            invite_record, invite_token = await create_invitation(
+                hospital_id=hospital_id,
+                role_id=req.role_id,
+                email=req.email,
+                name=req.name,
+                phone=req.phone,
+                created_by=current_user.get("id") or current_user.get("email"),
+            )
+            invite_url = f"{settings.FRONTEND_URL}/join?token={invite_token}"
+            delivery_res = await send_user_invite_notification(
+                email=req.email,
+                name=req.name,
+                role=invite_record.get("role_key", req.role),
+                hospital_id=hospital_id,
+                invite_url=invite_url,
+                phone=req.phone,
+                custom_message=req.custom_message,
+                send_email=req.send_email if hasattr(req, "send_email") else req.send_notification,
+                send_sms=req.send_sms if hasattr(req, "send_sms") else bool(req.phone),
+            )
+            email_status = (delivery_res.get("email") or {}).get("status")
+            if email_status not in {"sent", "mock_delivered"}:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="The invitation was created, but delivery failed. Re-send it after checking the configured notification provider.",
+                )
+            return {
+                "status": "success",
+                "message": f"Invitation for {req.name} to join {h_name} ({facility_label}) was sent.",
+                "invite": {"id": invite_record["id"], "email": invite_record["email"]},
+                "invite_url": None,
+                "delivery": delivery_res,
+            }
+
+        if req.role == "doctor":
+            raise HTTPException(status_code=503, detail="Separate doctor accounts are not configured.")
         invite = create_user_invite(
             email=req.email,
             name=req.name,
             role=req.role,
-            hospital_id=req.hospital_id,
+            hospital_id=hospital_id,
             phone=req.phone,
             created_by=current_user.get("email", "admin"),
         )
@@ -204,18 +294,36 @@ async def invite_user_endpoint(
 
         return {
             "status": "success",
-            "message": f"Invitation for {req.name} to join {h_name} ({facility_label}) dispatched successfully.",
+            "message": f"Invitation for {req.name} to join {h_name} ({facility_label}) created; check delivery status.",
             "invite": invite,
             "invite_url": invite_url,
             "delivery": delivery_res,
         }
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+    except TeamServiceError:
+        raise HTTPException(status_code=503, detail="Tenant invitation storage is unavailable.")
 
 
 @router.post("/accept-invite", summary="Accept invite and establish credentials")
 async def accept_invite_endpoint(req: VerifyInviteRequest):
     """Claims an invite token, registers user password, and returns authenticated JWT session."""
+    if not settings.USE_MOCK_DATA:
+        try:
+            claim, secret, uri = await claim_invitation(req.token, req.password)
+            profile, setup_token, secret, uri = create_invited_user_session(claim, totp_secret=secret)
+            return {
+                "status": "mfa_setup_required",
+                "message": "Invitation accepted. Configure Microsoft Authenticator or another TOTP app to finish account activation.",
+                "mfa_setup_token": setup_token,
+                "authenticator_secret": secret,
+                "authenticator_uri": uri,
+                "profile": profile,
+            }
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        except TeamServiceError:
+            raise HTTPException(status_code=503, detail="Invitation storage is unavailable.")
     try:
         profile, token = accept_user_invite(token=req.token, password=req.password)
         hospital = get_hospital(profile.get("hospital_id"))
@@ -230,9 +338,32 @@ async def accept_invite_endpoint(req: VerifyInviteRequest):
         raise HTTPException(status_code=400, detail=str(ve))
 
 
+@router.post("/mfa/verify", summary="Complete authenticator setup or verify a login challenge")
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def verify_mfa_endpoint(
+    request: Request,
+    req: VerifyMfaRequest,
+    authorization: str | None = Header(None),
+):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="A valid MFA challenge is required.")
+    challenge = verify_access_token(authorization.split("Bearer ", 1)[1].strip())
+    if not challenge or not challenge.get("mfa_pending"):
+        raise HTTPException(status_code=401, detail="The MFA challenge is invalid or expired.")
+    try:
+        profile, token = await verify_mfa_challenge(challenge, req.code)
+        return {"status": "success", "token": token, "profile": profile}
+    except ValueError as ve:
+        raise HTTPException(status_code=401, detail=str(ve))
+    except TeamServiceError:
+        raise HTTPException(status_code=503, detail="Authenticator verification is temporarily unavailable.")
+
+
 @router.post("/accept-invite-google", summary="Accept invite instantly using Google Authentication (Passwordless)")
 async def accept_invite_google_endpoint(req: AcceptGoogleInviteRequest):
     """Claims an invite token via Google OAuth with zero password creation."""
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Google invitation activation is not configured.")
     try:
         profile, token = accept_user_invite_with_google(
             token=req.token,

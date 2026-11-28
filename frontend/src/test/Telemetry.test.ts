@@ -1,12 +1,32 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   stripPhiPii,
   generateIncidentId,
   getTechnicalDeviceContext,
   getTechnicalLocationContext,
+  sendCrashReport,
 } from "../core/observability/telemetry";
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe("Telemetry & Crash Reporting HIPAA Sanitizer", () => {
+  it("sends crash reports to the versioned backend endpoint", async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetch);
+    const error = Object.assign(new Error("synthetic error"), { requestId: "12345678-1234-4123-8123-123456789abc" });
+    const result = await sendCrashReport(error);
+    expect(result.success).toBe(true);
+    expect(fetch).toHaveBeenCalledWith("/api/v1/telemetry/report", expect.objectContaining({ method: "POST" }));
+    expect(JSON.parse(fetch.mock.calls[0][1].body).request_id).toBe(error.requestId);
+  });
+
+  it("does not claim success when the browser refuses to queue a beacon", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network")));
+    vi.stubGlobal("navigator", { sendBeacon: vi.fn().mockReturnValue(false) });
+    const result = await sendCrashReport(new Error("synthetic error"));
+    expect(result.success).toBe(false);
+  });
+
   it("scrubs email addresses from diagnostic strings", () => {
     const raw = "Crash while processing patient alice.smith@domain.com in table";
     const scrubbed = stripPhiPii(raw);

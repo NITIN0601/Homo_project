@@ -1,11 +1,4 @@
-"""
-Backend LLM Medical Scribe with Pydantic Validation & Context Privacy Protection.
-Features:
-  • Zero secret leaks (API keys kept server-side only in .env)
-  • Context leak prevention (strips patient PII before sending to external LLMs)
-  • Strict Pydantic v2 validation and type-casting
-  • Multi-provider support (Gemini, Groq, OpenAI, Anthropic, Ollama, Heuristic)
-"""
+"""Clinical scribe schemas and explicitly synthetic demo output."""
 
 import re
 from typing import Any
@@ -186,113 +179,16 @@ async def execute_scribe_pipeline(
     patient_name: str | None = None,
     language: str = "Telugu",
 ) -> tuple[HomeopathicCaseRecord, str, int]:
-    """
-    Main orchestration function:
-      1. Redacts PII to prevent context leaks
-      2. Invokes selected LLM provider using secure server-side credentials
-      3. Validates and type-casts output using Pydantic v2
-    Returns: (validated_case_record, provider_used, latency_ms)
-    """
-    import time
-
-    start_time = time.perf_counter()
-
-    # Step 1: PII Redaction
-    safe_transcript = sanitize_patient_context(transcript, patient_name)
-
-    raw_json_str = ""
-    provider_used = provider
-
-    try:
-        if provider == "groq":
-            key = settings.GROQ_API_KEY
-            if not key:
-                raise ValueError("GROQ_API_KEY is not configured on the local server.")
-            raw_json_str = await structure_with_groq(safe_transcript, key, model or "llama-3.3-70b-versatile")
-        elif provider == "gemini":
-            key = settings.GEMINI_API_KEY
-            if not key:
-                raise ValueError("GEMINI_API_KEY is not configured on the local server.")
-            raw_json_str = await structure_with_gemini(safe_transcript, key, model or "gemini-2.5-flash")
-        elif provider == "openai":
-            key = settings.OPENAI_API_KEY
-            if not key:
-                raise ValueError("OPENAI_API_KEY is not configured on the local server.")
-            raw_json_str = await structure_with_openai(safe_transcript, key, model or "gpt-4o")
-        elif provider == "anthropic":
-            key = settings.ANTHROPIC_API_KEY
-            if not key:
-                raise ValueError("ANTHROPIC_API_KEY is not configured on the local server.")
-            raw_json_str = await structure_with_anthropic(safe_transcript, key, model or "claude-3-5-sonnet-20241022")
-        elif provider == "ollama":
-            endpoint = settings.OLLAMA_ENDPOINT or "http://127.0.0.1:11434"
-            raw_json_str = await structure_with_ollama(safe_transcript, endpoint, model or "llama3.3")
-        else:
-            raise ValueError(
-                f"Unsupported LLM provider '{provider}'. Supported: gemini, groq, openai, anthropic, ollama."
-            )
-
-        # Step 2: Clean and validate with Pydantic v2
-        clean_json = clean_markdown_json(raw_json_str)
-        validated = HomeopathicCaseRecord.model_validate_json(clean_json)
-        latency = int((time.perf_counter() - start_time) * 1000)
-        return validated, provider_used, latency
-
-    except Exception as e:
-        use_mock = settings.USE_MOCK_DATA
-        if use_mock:
-            # Only in explicit mock demonstration mode do we provide demo data
-            record = get_heuristic_case_record(transcript, language)
-            latency = int((time.perf_counter() - start_time) * 1000)
-            return record, "mock-demo-fallback", latency
-        # In live clinical mode, raise cleanly — never forge prescriptions
-        raise RuntimeError(f"Clinical AI pipeline error with provider '{provider}': {e!s}")
+    """Return synthetic demo output; live provider orchestration is disabled."""
+    if not settings.USE_MOCK_DATA:
+        raise RuntimeError("Clinical AI is disabled until tenant consent and provider approval are configured.")
+    return get_heuristic_case_record("", language), "synthetic-demo", 0
 
 
 async def parse_clinical_text_to_case_analysis(
     text: str, provider: str = "gemini", model: str | None = None, api_key: str | None = None
 ) -> dict[str, Any]:
-    """
-    Universal multi-provider clinical parsing:
-    Converts clinical text / audio dictation directly into homeopathic_analysis JSON.
-    Supports Gemini, Groq, OpenAI, Anthropic, and local Ollama.
-    """
-    use_mock = settings.USE_MOCK_DATA
-    prov = (provider or "gemini").lower()
-
-    configured_key = getattr(settings, f"{prov.upper()}_API_KEY", "")
-    if use_mock and not (api_key or configured_key):
-        return get_heuristic_case_record(text, "en").model_dump()
-
-    raw_json = ""
-    if prov == "gemini":
-        key = api_key or settings.GEMINI_API_KEY
-        if not key:
-            raise ValueError("GEMINI_API_KEY is not configured on the local server.")
-        raw_json = await structure_with_gemini(transcript=text, api_key=key, model=model or "gemini-2.5-flash")
-    elif prov == "groq":
-        key = api_key or settings.GROQ_API_KEY
-        if not key:
-            raise ValueError("GROQ_API_KEY is not configured on the local server.")
-        raw_json = await structure_with_groq(transcript=text, api_key=key, model=model or "llama-3.3-70b-versatile")
-    elif prov == "openai":
-        key = api_key or settings.OPENAI_API_KEY
-        if not key:
-            raise ValueError("OPENAI_API_KEY is not configured on the local server.")
-        raw_json = await structure_with_openai(transcript=text, api_key=key, model=model or "gpt-4o")
-    elif prov == "anthropic":
-        key = api_key or settings.ANTHROPIC_API_KEY
-        if not key:
-            raise ValueError("ANTHROPIC_API_KEY is not configured on the local server.")
-        raw_json = await structure_with_anthropic(
-            transcript=text, api_key=key, model=model or "claude-3-5-sonnet-20241022"
-        )
-    elif prov == "ollama":
-        endpoint = settings.OLLAMA_ENDPOINT or "http://127.0.0.1:11434"
-        raw_json = await structure_with_ollama(transcript=text, endpoint=endpoint, model=model or "llama3.3")
-    else:
-        raise ValueError(f"Unknown provider '{provider}'. Choose gemini, groq, openai, anthropic, or ollama.")
-
-    clean_json = clean_markdown_json(raw_json)
-    validated = HomeopathicCaseRecord.model_validate_json(clean_json)
-    return validated.model_dump()
+    """Return synthetic demo output without sending the supplied text to a model."""
+    if not settings.USE_MOCK_DATA:
+        raise RuntimeError("Clinical AI is disabled until tenant consent and provider approval are configured.")
+    return get_heuristic_case_record("", "en").model_dump()

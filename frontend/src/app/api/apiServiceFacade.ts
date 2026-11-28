@@ -1,4 +1,5 @@
 import { authService } from "../../domains/iam-auth/api/authService";
+import { tenantTeamService } from "../../domains/iam-auth/api/tenantTeamService";
 import { clinicalService } from "../../domains/clinical-ehr/api/clinicalService";
 import { dispensaryService } from "../../domains/dispensary-pharmacy/api/dispensaryService";
 import { schedulingService } from "../../domains/scheduling/api/schedulingService";
@@ -8,6 +9,7 @@ import { communicationService } from "../../domains/patient-engagement/api/commu
 
 export {
   authService,
+  tenantTeamService,
   clinicalService,
   dispensaryService,
   schedulingService,
@@ -18,6 +20,7 @@ export {
 
 export const api = {
   auth: authService,
+  team: tenantTeamService,
   remedies: clinicalService.remedies,
   ai: clinicalService.ai,
   patient: clinicalService.patient,

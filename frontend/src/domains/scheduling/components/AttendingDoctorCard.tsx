@@ -38,7 +38,7 @@ export const AttendingDoctorCard: React.FC<AttendingDoctorCardProps> = ({
                 {activeDoctor.name}
               </h2>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                🩺 Attending Physician
+                {selectedDoctor ? "🩺 Selected Physician" : "🩺 Physician Profile"}
               </span>
             </div>
             <p className="text-stone-500 text-xs mt-0.5 font-medium">
@@ -73,17 +73,21 @@ export const AttendingDoctorCard: React.FC<AttendingDoctorCardProps> = ({
             <span className="text-[10px] font-bold text-stone-400 uppercase">Doctor:</span>
             <div className="inline-flex rounded-xl bg-stone-100 p-1">
               {tenant.doctors.map((d) => {
-                const isSelected = (selectedDoctor?.name || tenant.doctor.name) === d.name;
+                const isSelected = selectedDoctor?.id === d.id;
                 return (
                   <button
-                    key={d.name}
+                    key={d.id || d.name}
                     type="button"
+                    disabled={!d.id || d.isActive === false}
                     onClick={() => {
+                      if (!d.id) return;
                       onSelectDoctor({
-                        id: d.id || "doc-default",
+                        id: d.id,
                         name: d.name,
                         title: d.title,
-                        calendar_id: d.email,
+                        calendar_id: d.calendarId || undefined,
+                        availability: d.availability,
+                        consultation_fee: d.consultationFee,
                         specialties: d.specialties || [],
                         is_active: true,
                       });

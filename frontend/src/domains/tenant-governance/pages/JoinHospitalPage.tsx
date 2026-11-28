@@ -1,17 +1,24 @@
 import React, { useState, useEffect } from "react";
-import { useApp } from "@app/store";
+import { useAuth, useNavigation } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import { Button, Card, Input } from "../../../shared/ui";
 import { api } from "@app/api/apiServiceFacade";
+import { USE_MOCK_DATA } from "@core/config";
+import { MfaVerificationForm } from "../../iam-auth/components/MfaVerificationForm";
 
 export const JoinHospitalPage: React.FC = () => {
-  const { dispatch, navigateTo } = useApp();
+  const { login } = useAuth();
+  const { navigateTo } = useNavigation();
   const { tenant } = useTenant();
 
   const [token, setToken] = useState<string>("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [pendingMfa, setPendingMfa] = useState<{
+    token: string;
+    secret?: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
@@ -36,8 +43,8 @@ export const JoinHospitalPage: React.FC = () => {
       return;
     }
 
-    if (!password || password.length < 6) {
-      setError("Password must be at least 6 characters long.");
+    if (!password || password.length < 8) {
+      setError("Password must be at least 8 characters long.");
       return;
     }
 
@@ -50,13 +57,26 @@ export const JoinHospitalPage: React.FC = () => {
     try {
       const res = await api.auth.acceptInvite(token, password);
       if (res && res.profile) {
-        dispatch({ type: "LOGIN", payload: res.profile });
+        if (res.status === "mfa_setup_required") {
+          const challengeToken = res.mfa_setup_token || res.challenge_token;
+          if (!challengeToken) {
+            throw new Error("The server did not return an authenticator setup challenge.");
+          }
+          setPendingMfa({ token: challengeToken, secret: res.authenticator_secret });
+          return;
+        }
+        if (!res.token) {
+          throw new Error("The invitation response did not establish an account session.");
+        }
+        login(res.profile);
         setSuccess(true);
         setTimeout(() => {
           if (res.profile.role === "admin" || res.profile.role === "super_admin") {
             navigateTo("admin-dashboard");
-          } else {
+          } else if (res.profile.role === "patient") {
             navigateTo("visit-summary");
+          } else {
+            navigateTo("home");
           }
         }, 1500);
       } else {
@@ -67,6 +87,26 @@ export const JoinHospitalPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleMfaVerification = async (code: string): Promise<void> => {
+    if (!pendingMfa) {
+      throw new Error("The authenticator setup has expired. Use a fresh invitation link.");
+    }
+    const res = await api.auth.verifyMfa(pendingMfa.token, code);
+    if (!res.token) {
+      throw new Error("Authenticator verification did not establish a session.");
+    }
+    login(res.profile);
+    setPendingMfa(null);
+    setSuccess(true);
+    window.setTimeout(() => {
+      if (res.profile.role === "admin" || res.profile.role === "super_admin") {
+        navigateTo("admin-dashboard");
+      } else {
+        navigateTo("home");
+      }
+    }, 1500);
   };
 
   const handleGoogleClaim = async () => {
@@ -83,7 +123,7 @@ export const JoinHospitalPage: React.FC = () => {
         name: "Invited Patient",
       });
       if (res && res.profile) {
-        dispatch({ type: "LOGIN", payload: res.profile });
+        login(res.profile);
         setSuccess(true);
         setTimeout(() => {
           if (res.profile.role === "admin" || res.profile.role === "super_admin") {
@@ -111,10 +151,10 @@ export const JoinHospitalPage: React.FC = () => {
             🏥
           </div>
           <h1 className="text-xl font-extrabold text-stone-900 tracking-tight">
-            Patient Portal Activation
+            Portal Activation
           </h1>
           <p className="text-xs text-stone-500 leading-relaxed max-w-sm mx-auto">
-            Your treating doctor at <strong>{tenant.name}</strong> has set up your clinical case file. Set a password to access your medical records and prescriptions.
+            Activate your invitation to join <strong>{tenant.name}</strong>.
           </p>
         </div>
 
@@ -123,9 +163,15 @@ export const JoinHospitalPage: React.FC = () => {
             <span className="text-3xl block">🎉</span>
             <h3 className="font-bold text-emerald-900 text-sm">Account Successfully Activated!</h3>
             <p className="text-xs text-emerald-700">
-              Welcome to {tenant.name}. Taking you to your patient medical dashboard…
+              Welcome to {tenant.name}. Your partner account is ready.
             </p>
           </div>
+        ) : pendingMfa ? (
+          <MfaVerificationForm
+            setupRequired
+            authenticatorSecret={pendingMfa.secret}
+            onVerify={handleMfaVerification}
+          />
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             {error && (
@@ -138,7 +184,7 @@ export const JoinHospitalPage: React.FC = () => {
               id="join-password"
               label="Create Portal Password"
               type="password"
-              placeholder="Minimum 6 characters"
+              placeholder="Minimum 8 characters"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required
@@ -168,16 +214,16 @@ export const JoinHospitalPage: React.FC = () => {
               </Button>
             </div>
 
-            <div className="relative my-2">
+            {USE_MOCK_DATA && <div className="relative my-2">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-stone-200" />
               </div>
               <div className="relative flex justify-center text-xs uppercase">
                 <span className="bg-white px-2 text-[10px] font-bold text-stone-400">or activate instantly with</span>
               </div>
-            </div>
+            </div>}
 
-            <button
+            {USE_MOCK_DATA && <button
               type="button"
               onClick={handleGoogleClaim}
               disabled={loading || !token}
@@ -190,7 +236,7 @@ export const JoinHospitalPage: React.FC = () => {
                 <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.27 2.58 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
               </svg>
               <span>Activate with Google (No Password Needed)</span>
-            </button>
+            </button>}
           </form>
         )}
 

@@ -1,9 +1,11 @@
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from "react";
 import type { HospitalTenantConfig, HospitalDoctor, HospitalFeatures, HospitalBranding, HospitalLegal } from "@core/types/tenant";
-import { DEFAULT_HOSPITAL_TENANT, getHospitalTenantById } from "../../config/tenants";
-import { resolveActiveHospitalTenant } from "../identity/tenantResolver";
+import { DEFAULT_HOSPITAL_TENANT, HOSPITAL_TENANTS, getHospitalTenantById } from "../../config/tenants";
+import { resolveActiveHospitalTenant, setSelectedTenantId } from "../identity/tenantResolver";
 import { broadcastSessionEvent } from "../../security/sessionSync";
-import { updateRemoteTenantCustomization } from "../configuration/tenantConfigService";
+import { ENV } from "../../config/env";
+import { fetchRemoteTenantConfig, fetchRemoteTenantDirectory } from "../configuration/tenantConfigService";
+import { resolveTenantFromConfigs } from "../identity/tenantResolver";
 
 const STORAGE_CUSTOM_PREFIX = "hospital_tenant_custom_v1_";
 
@@ -33,6 +35,7 @@ function getTenantDoctor(tenant?: Partial<HospitalTenantConfig> | null): Hospita
 
 export interface TenantContextValue {
   tenant: HospitalTenantConfig;
+  hasSelectedTenant: boolean;
   setTenantId: (tenantId: string) => void;
   updateTenant: (updates: Partial<HospitalTenantConfig>) => void;
   updateTenantFeatures: (features: Partial<HospitalFeatures>) => void;
@@ -45,7 +48,7 @@ export interface TenantContextValue {
 const TenantContext = createContext<TenantContextValue | undefined>(undefined);
 
 function getSavedTenantOverride(base: HospitalTenantConfig): HospitalTenantConfig {
-  if (typeof window === "undefined") return base;
+  if (typeof window === "undefined" || !ENV.USE_MOCK_DATA) return base;
   const baseDoctor = getTenantDoctor(base);
   try {
     const raw = localStorage.getItem(`${STORAGE_CUSTOM_PREFIX}${base.id}`);
@@ -97,17 +100,35 @@ export const ThemeProvider: React.FC<{
   initialTenantId?: string;
   children: React.ReactNode;
 }> = ({ initialTenantId, children }) => {
+  const [tenantLoading, setTenantLoading] = useState(
+    () => !ENV.USE_MOCK_DATA && Boolean(initialTenantId && !HOSPITAL_TENANTS[initialTenantId.toLowerCase()]),
+  );
+  const [tenantLoadError, setTenantLoadError] = useState<string | null>(null);
+  const [hasSelectedTenant, setHasSelectedTenant] = useState(() => {
+    const base = initialTenantId ? getHospitalTenantById(initialTenantId) : resolveActiveHospitalTenant();
+    return base !== DEFAULT_HOSPITAL_TENANT;
+  });
   const [tenant, setTenant] = useState<HospitalTenantConfig>(() => {
     const base = initialTenantId ? getHospitalTenantById(initialTenantId) : resolveActiveHospitalTenant();
     const guaranteedBase = {
       ...base,
       doctor: getTenantDoctor(base),
     };
+    setSelectedTenantId(
+      initialTenantId?.toLowerCase() || (ENV.USE_MOCK_DATA ? base.id : undefined),
+    );
     return getSavedTenantOverride(guaranteedBase);
   });
 
-  const setTenantId = (id: string) => {
-    const nextBase = getHospitalTenantById(id);
+  const setTenantId = useCallback((id: string) => {
+    const nextBase = HOSPITAL_TENANTS[id.toLowerCase()];
+    if (!nextBase) {
+      setTenantLoadError(`Tenant '${id}' is not present in the active tenant directory.`);
+      return;
+    }
+    setTenantLoadError(null);
+    setHasSelectedTenant(Boolean(HOSPITAL_TENANTS[id.toLowerCase()]) && nextBase !== DEFAULT_HOSPITAL_TENANT);
+    setSelectedTenantId(nextBase.id);
     const guaranteedNextBase = {
       ...nextBase,
       doctor: getTenantDoctor(nextBase),
@@ -117,7 +138,7 @@ export const ThemeProvider: React.FC<{
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("hospital_tenant_switched", { detail: { tenantId: id } }));
     }
-  };
+  }, []);
 
   const updateTenant = useCallback((updates: Partial<HospitalTenantConfig>) => {
     setTenant((prev) => {
@@ -161,13 +182,14 @@ export const ThemeProvider: React.FC<{
           ? { ...prev.legal, ...updates.legal }
           : prev.legal,
       };
-      if (typeof window !== "undefined") {
+      if (ENV.USE_MOCK_DATA && typeof window !== "undefined") {
         try {
           localStorage.setItem(`${STORAGE_CUSTOM_PREFIX}${merged.id}`, JSON.stringify(merged));
           window.dispatchEvent(new Event("tenant_features_changed"));
         } catch {}
-        // Persist to backend server SSOT asynchronously
-        updateRemoteTenantCustomization(merged.id, updates as any)?.catch(() => {});
+      }
+      if (!ENV.USE_MOCK_DATA) {
+        HOSPITAL_TENANTS[merged.id.toLowerCase()] = merged;
       }
       return merged;
     });
@@ -197,11 +219,80 @@ export const ThemeProvider: React.FC<{
   }, [tenant.id]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const handleSync = () => {
-      const base = initialTenantId ? getHospitalTenantById(initialTenantId) : resolveActiveHospitalTenant();
-      setTenant(getSavedTenantOverride(base));
+    if (ENV.USE_MOCK_DATA || typeof window === "undefined") return;
+    const preloadedTenant = initialTenantId
+      ? HOSPITAL_TENANTS[initialTenantId.toLowerCase()]
+      : undefined;
+    if (preloadedTenant) {
+      setTenant({ ...preloadedTenant, doctor: getTenantDoctor(preloadedTenant) });
+      setSelectedTenantId(preloadedTenant.id);
+      setHasSelectedTenant(true);
+      setTenantLoading(false);
+      setTenantLoadError(null);
+      return;
+    }
+
+    let active = true;
+    if (initialTenantId) setTenantLoading(true);
+    setTenantLoadError(null);
+    const tenantRequest = initialTenantId
+      ? fetchRemoteTenantConfig(initialTenantId).then((tenant) => [tenant])
+      : fetchRemoteTenantDirectory();
+    tenantRequest
+      .then((tenants) => {
+        if (!active) return;
+        tenants.forEach((item) => {
+          HOSPITAL_TENANTS[item.id.toLowerCase()] = item;
+        });
+        const selected = initialTenantId
+          ? tenants.find((item) =>
+              item.id.toLowerCase() === initialTenantId.toLowerCase() ||
+              item.slug.toLowerCase() === initialTenantId.toLowerCase(),
+            )
+          : resolveTenantFromConfigs(tenants, { hostname: window.location.hostname });
+        if (!selected) {
+          if (initialTenantId) {
+            throw new Error("No active clinic is configured for this website address.");
+          }
+          setHasSelectedTenant(false);
+          setTenantLoadError(null);
+          setSelectedTenantId(undefined);
+          return;
+        }
+        const guaranteedTenant = { ...selected, doctor: getTenantDoctor(selected) };
+        setTenant(guaranteedTenant);
+        setSelectedTenantId(selected.id);
+        setHasSelectedTenant(true);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setTenantLoadError(
+          error instanceof Error ? error.message : "Could not load this clinic's configuration.",
+        );
+      })
+      .finally(() => {
+        if (active) setTenantLoading(false);
+      });
+
+    return () => {
+      active = false;
     };
+  }, [initialTenantId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!ENV.USE_MOCK_DATA) {
+      const handleRegistryUpdate = (event: Event) => {
+        const id = (event as CustomEvent<{ tenantId: string }>).detail?.tenantId;
+        if (!id) return;
+        setTenant((current) => current.id.toLowerCase() === id.toLowerCase()
+          ? getSavedTenantOverride(getHospitalTenantById(current.id))
+          : current);
+      };
+      window.addEventListener("tenant_registry_updated", handleRegistryUpdate);
+      return () => window.removeEventListener("tenant_registry_updated", handleRegistryUpdate);
+    }
+    const handleSync = () => setTenant((current) => getSavedTenantOverride(getHospitalTenantById(current.id)));
     window.addEventListener("storage", handleSync);
     window.addEventListener("tenant_features_changed", handleSync);
     window.addEventListener("tenant_registry_updated", handleSync);
@@ -210,7 +301,7 @@ export const ThemeProvider: React.FC<{
       window.removeEventListener("tenant_features_changed", handleSync);
       window.removeEventListener("tenant_registry_updated", handleSync);
     };
-  }, [initialTenantId]);
+  }, []);
 
   const isFeatureEnabled = useCallback((featureKey: keyof HospitalFeatures): boolean => {
     return Boolean(tenant.features[featureKey]);
@@ -229,12 +320,13 @@ export const ThemeProvider: React.FC<{
     root.style.setProperty("--font-sans", tenant.branding.fontSans);
 
     // Dynamic brand document title
-    document.title = `${tenant.name} — ${tenant.tagline}`;
-  }, [tenant]);
+    document.title = hasSelectedTenant ? `${tenant.name} — ${tenant.tagline}` : "Healthcare Partner Platform";
+  }, [tenant, hasSelectedTenant]);
 
   const value = useMemo(
     () => ({
       tenant,
+      hasSelectedTenant,
       setTenantId,
       updateTenant,
       updateTenantFeatures,
@@ -243,9 +335,23 @@ export const ThemeProvider: React.FC<{
       resetTenantToDefaults,
       isFeatureEnabled,
     }),
-    [tenant, isFeatureEnabled, updateTenant, updateTenantFeatures, updateTenantBranding, updateTenantLegal, resetTenantToDefaults]
+    [tenant, hasSelectedTenant, setTenantId, isFeatureEnabled, updateTenant, updateTenantFeatures, updateTenantBranding, updateTenantLegal, resetTenantToDefaults]
   );
 
+  if (!ENV.USE_MOCK_DATA && initialTenantId && tenantLoading) {
+    return (
+      <div role="status" className="min-h-screen flex items-center justify-center text-stone-600">
+        Loading clinic configuration…
+      </div>
+    );
+  }
+  if (!ENV.USE_MOCK_DATA && tenantLoadError) {
+    return (
+      <div role="alert" className="min-h-screen flex items-center justify-center p-6 text-center text-rose-800">
+        Unable to load this clinic. {tenantLoadError}
+      </div>
+    );
+  }
   return <TenantContext.Provider value={value}>{children}</TenantContext.Provider>;
 };
 
@@ -254,6 +360,7 @@ export function useTenant(): TenantContextValue {
   if (!ctx) {
     return {
       tenant: DEFAULT_HOSPITAL_TENANT,
+      hasSelectedTenant: false,
       setTenantId: () => {},
       updateTenant: () => {},
       updateTenantFeatures: () => {},

@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from core.audit import AuditTraceMiddleware, record_audit_entry, register_alert_callback
 from core.config import is_mock_enabled, settings
 from core.dependencies import RateLimitExceeded, limiter, rate_limit_handler
+from core.openapi import configure_openapi
 from core.security import require_admin_role, require_super_admin_role
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,7 +30,10 @@ from routes.clinical_records import router as clinical_router
 from routes.communications import router as communications_router
 from routes.dispensary import router as dispensary_router
 from routes.hospital import router as hospital_router
+from routes.feedback import router as feedback_router
+from routes.google_reviews import router as google_reviews_router
 from routes.scheduling import router as scheduling_router
+from routes.team import router as team_router
 from routes.telemetry import record_crash_report
 from routes.telemetry import router as telemetry_router
 from schemas.telemetry import scrub_phi_pii
@@ -58,25 +62,36 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing Multi-Tenant EHR Healthcare Platform Engine...")
     settings.validate_production()
     register_alert_callback(lambda alert: add_admin_alert(alert["component"], alert["message"], alert.get("details", {})))
-    await get_client()
-    logger.info("Database URL: %s", settings.SUPABASE_REST_URL)
-    logger.info("Mock Mode: %s", is_mock_enabled())
     try:
-        reconcile_res = await reconcile_offline_data()
-        logger.info("Startup offline data reconciliation: %s", reconcile_res)
-    except Exception as exc:
-        logger.warning("Supabase reconciliation deferred: %s", exc)
-    _startup_complete = True
-    yield
-    await close_client()
-    logger.info("Shutting down EHR Platform Engine cleanly.")
+        await get_client()
+        if not is_mock_enabled():
+            health = await check_supabase_health()
+            if not health.get("online"):
+                raise RuntimeError("Required database service is unavailable.")
+        logger.info("Backend dependencies initialized; mock mode=%s", is_mock_enabled())
+        _startup_complete = True
+        yield
+    finally:
+        _startup_complete = False
+        await close_client()
+        logger.info("Shutting down EHR Platform Engine cleanly.")
 
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
-    description="Classical Homeopathy AI Scribe, Patient Records & High-Concurrency Dispensary Engine",
+    description=(
+        "Multi-tenant healthcare REST API.\n\n"
+        "1. Execute `/api/v1/auth/login` using the appropriate account.\n"
+        "2. Copy `token`, select **Authorize**, and paste the raw JWT.\n"
+        "3. Select the enrolled partner ID and inspect each request's parameters/model.\n"
+        "4. Use **Try it out** only with approved synthetic data.\n\n"
+        "Examples are documentation, not production defaults. Replace lookup IDs before execution. "
+        "A documented or enabled feature is not proof of operational or production support; "
+        "restricted endpoints retain their access checks and 503 responses."
+    ),
     version="2.0.0",
     lifespan=lifespan,
+    swagger_ui_parameters={"filter": True, "displayRequestDuration": True, "docExpansion": "none"},
 )
 
 app.state.limiter = limiter
@@ -131,18 +146,27 @@ async def global_unhandled_exception_handler(request: Request, exc: Exception):
             "error_name": type(exc).__name__,
             "route": clean_path,
             "method": request.method,
+            "trace_id": getattr(request.state, "trace_id", None),
+            "request_id": getattr(request.state, "request_id", None),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     )
 
-    return JSONResponse(
+    response = JSONResponse(
         status_code=500,
         content={
             "detail": "An unexpected server error occurred.",
             "incident_id": incident_id,
-            "message": "This issue has been safely recorded for our engineering team without storing any personal or clinical information.",
+            "message": "This issue has been recorded for investigation.",
         },
     )
+    trace_id = getattr(request.state, "trace_id", None)
+    request_id = getattr(request.state, "request_id", None)
+    if trace_id:
+        response.headers["X-Trace-ID"] = trace_id
+    if request_id:
+        response.headers["X-Request-ID"] = request_id
+    return response
 
 
 # CORS Middleware
@@ -152,6 +176,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Trace-ID", "X-Request-ID"],
 )
 
 # Forensic Audit & Traceability Middleware
@@ -161,10 +186,14 @@ app.add_middleware(AuditTraceMiddleware)
 system_router = APIRouter(tags=["System Health & Sync"])
 
 
-@system_router.get("/health/ready", summary="Readiness probe — returns 200 only after reconciliation")
+@system_router.get("/health/ready", summary="Readiness probe — returns 200 only when required storage is available")
 async def readiness_probe():
     if not _startup_complete:
         raise HTTPException(status_code=503, detail="Server is initializing")
+    if not is_mock_enabled():
+        health = await check_supabase_health()
+        if not health.get("online"):
+            raise HTTPException(status_code=503, detail="Required database service is unavailable.")
     return {"status": "ready"}
 
 
@@ -217,6 +246,8 @@ async def sync_status_endpoint(user: dict = Depends(require_admin_role)):
 
 @system_router.post("/sync/reconcile", summary="Trigger manual reconciliation (Super Admin only)")
 async def sync_reconcile_endpoint(user: dict = Depends(require_super_admin_role)):
+    if not is_mock_enabled():
+        raise HTTPException(status_code=503, detail="Offline reconciliation is disabled until an idempotent outbox is configured.")
     return await reconcile_offline_data()
 
 
@@ -261,16 +292,20 @@ async def clear_admin_alerts_endpoint(user: dict = Depends(require_super_admin_r
 api_router = APIRouter()
 api_router.include_router(system_router)
 api_router.include_router(auth_router)
+api_router.include_router(team_router)
 api_router.include_router(scheduling_router)
 api_router.include_router(clinical_router)
 api_router.include_router(dispensary_router)
 api_router.include_router(billing_router)
 api_router.include_router(communications_router)
 api_router.include_router(hospital_router)
+api_router.include_router(feedback_router)
+api_router.include_router(google_reviews_router)
 api_router.include_router(telemetry_router)
 
 # Mount Clean Versioned API Router as SSOT
 app.include_router(api_router, prefix="/api/v1")
+configure_openapi(app)
 
 
 @app.middleware("http")

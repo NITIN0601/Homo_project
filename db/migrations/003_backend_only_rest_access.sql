@@ -1,0 +1,5 @@
+BEGIN;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated, PUBLIC;
+
+COMMIT;

@@ -2,15 +2,18 @@ import React from "react";
 import type { OnboardFormState } from "../model/onboardTypes";
 import type { HospitalFeatures } from "@core/types/tenant";
 import { FeatureToggleGroup } from "./FeatureToggleGroup";
+import { AdminCustomizationPolicyFields } from "./AdminCustomizationPolicyFields";
 
 interface FacilityGovernanceStepProps {
   form: OnboardFormState;
   handleFeatureToggle: (key: keyof HospitalFeatures, value: boolean) => void;
+  updatePolicy: (policy: OnboardFormState["adminCustomization"]) => void;
 }
 
 export const FacilityGovernanceStep: React.FC<FacilityGovernanceStepProps> = ({
   form,
   handleFeatureToggle,
+  updatePolicy,
 }) => {
   return (
     <div className="space-y-3">
@@ -23,6 +26,7 @@ export const FacilityGovernanceStep: React.FC<FacilityGovernanceStepProps> = ({
         </span>
       </div>
       <FeatureToggleGroup features={form.features} onChange={handleFeatureToggle} category="all" />
+      <AdminCustomizationPolicyFields value={form.adminCustomization} onChange={updatePolicy} />
     </div>
   );
 };

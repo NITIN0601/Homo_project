@@ -1,6 +1,6 @@
 import React, { Component, type ErrorInfo, type ReactNode } from "react";
 import { RbacAccessError } from "../model/AuthContext";
-import { useApp } from "@app/store";
+import { useAuth, useNavigation } from "@app/store";
 import { useHospital } from "@core/tenancy";
 import { THEME_GRADIENTS, THEME_COLORS, USE_MOCK_DATA, DEMO_CREDENTIALS } from "../../../core/config";
 import { MOCK_ACCOUNTS } from "../../../mocks";
@@ -60,7 +60,8 @@ interface AccessDeniedScreenProps {
 }
 
 const AccessDeniedScreen: React.FC<AccessDeniedScreenProps> = ({ requiredRole = "admin" }) => {
-  const { navigateTo, openAuthModal, login } = useApp();
+  const { login, openAuthModal } = useAuth();
+  const { navigateTo } = useNavigation();
   const hospital = useHospital();
   const { tenant, facilityLabelLower } = hospital;
   const isSuperAdminRequired = requiredRole === "super_admin";
@@ -184,19 +185,19 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   fallback,
 }) => {
-  const { state } = useApp();
+  const { authUser } = useAuth();
   const denial = fallback ?? <AccessDeniedScreen requiredRole={requiredRole} />;
 
-  if (!state.authUser) {
+  if (!authUser) {
     return denial;
   }
 
   const roleMatches =
     requiredRole === "patient"
-      ? Boolean(state.authUser)
+      ? Boolean(authUser)
       : requiredRole === "admin"
-      ? state.authUser.role === "admin" || state.authUser.role === "super_admin"
-      : state.authUser.role === "super_admin";
+      ? authUser.role === "admin" || authUser.role === "super_admin"
+      : authUser.role === "super_admin";
 
   if (!roleMatches) {
     return denial;

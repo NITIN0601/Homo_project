@@ -1,4 +1,4 @@
-import type { HospitalTenantConfig, HospitalDoctor, HospitalFeatures } from "@core/types/tenant";
+import type { HospitalTenantConfig, HospitalDoctor, HospitalFeatures, AdminCustomizationPolicy } from "@core/types/tenant";
 
 export interface OnboardHospitalModalProps {
   isOpen: boolean;
@@ -15,10 +15,13 @@ export interface OnboardHospitalModalProps {
 export interface OnboardFormState {
   hospitalName: string;
   hospitalSlug: string;
+  domain: string;
   facilityType: "hospital" | "clinic";
   tagline: string;
   phone: string;
   email: string;
+  googleReviewUrl: string;
+  googlePlaceId: string;
   country: string;
   state: string;
   city: string;
@@ -49,6 +52,7 @@ export interface OnboardFormState {
   availableDays: string;
   sundayPolicy: "Prior Appointment Only" | "Walk-in OPD" | "Closed";
   features: HospitalFeatures;
+  adminCustomization: AdminCustomizationPolicy;
 }
 
 export interface StepProps {

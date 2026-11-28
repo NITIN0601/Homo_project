@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback, useEffect } from "react";
-import { useApp } from "@app/store";
+import { useScheduling } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import { isDatePastHospitalTime } from "../../../core/timezone";
 import { fetchIndianHolidays, type DynamicHoliday } from "../api/holidayService";
@@ -29,10 +29,13 @@ export const CalendarPicker: React.FC<CalendarPickerProps> = ({
   endDate = "",
   onSelectRange,
   onDateClick,
+  doctorId,
 }) => {
-  const { state, hospitalTimeInfo, userTzInfo } = useApp();
+  const { blockedDates, hospitalTimeInfo, userTzInfo } = useScheduling();
   const { tenant } = useTenant();
-  const blockedDatesList = state.blockedDates;
+  const blockedDatesList = useMemo(() => adminMode
+    ? blockedDates.filter((b) => b.hospitalId === tenant.id && (!b.doctorId || b.doctorId === doctorId))
+    : [], [blockedDates, tenant.id, adminMode, doctorId]);
   const effectiveTodayYMD = adminMode ? hospitalTimeInfo.todayYMD : (userTzInfo?.todayYMD || hospitalTimeInfo.todayYMD);
   const [effYear, effMonth] = effectiveTodayYMD.split("-").map(Number);
 

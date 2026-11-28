@@ -54,6 +54,12 @@ class LocationContext(BaseModel):
 
 class CrashReportPayload(BaseModel):
     incident_id: str = Field(..., description="Unique client-generated incident identifier")
+    request_id: str | None = Field(
+        default=None,
+        max_length=64,
+        pattern=r"^(?:[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}|req_[a-z0-9]{1,20}_[a-z0-9]{1,20})$",
+        description="Frontend API request reference, when reporting an API error",
+    )
     timestamp: str = Field(..., description="ISO 8601 UTC timestamp")
     error_name: str = Field(..., description="JavaScript Error name e.g. RangeError, TypeError")
     error_message: str = Field(..., description="Sanitized runtime error message")

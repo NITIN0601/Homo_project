@@ -17,7 +17,7 @@ export const VoiceStudioEvaluationDrawer: React.FC<VoiceStudioEvaluationDrawerPr
   if (!isOpen) return null;
 
   return (
-    <div className="border-t border-stone-200 bg-stone-900 text-white p-5 space-y-3 animate-fadeIn">
+    <div className="border-t border-stone-200 bg-stone-900 text-white p-5 space-y-3 animate-fadeIn shrink-0 max-h-[30dvh] overflow-y-auto">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="text-xl">🔬</span>

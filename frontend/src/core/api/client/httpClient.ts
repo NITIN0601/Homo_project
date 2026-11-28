@@ -1,6 +1,6 @@
 import { BACKEND } from "../../../core/config";
 import { tokenStorage } from "../../../core/security/tokenStorage";
-import { resolveActiveHospitalTenant } from "../../../core/tenancy/identity/tenantResolver";
+import { getSelectedTenantId, resolveActiveHospitalTenant } from "../../../core/tenancy/identity/tenantResolver";
 
 export const BASE = BACKEND.BASE_URL;
 export const USE = BACKEND.ENABLED;
@@ -27,7 +27,7 @@ export async function coreFetch<T>(base: string, path: string, options?: Request
   const token = tokenStorage.getToken();
   const maxRetries = options?.retries ?? (options?.method && options.method !== "GET" ? 0 : 1);
   const activeTenant = resolveActiveHospitalTenant();
-  const tenantId = activeTenant?.id || "agastya";
+  const tenantId = getSelectedTenantId() || activeTenant.id;
   const requestId = generateRequestId();
 
   const defaultHeaders: Record<string, string> = {

@@ -11,6 +11,7 @@ import os
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,23 @@ _CACHE: dict[str, tuple[Any, float]] = {}
 CACHE_TTL = 3.0  # seconds
 
 
+class PersistenceError(RuntimeError):
+    """Raised when a JSON persistence operation cannot be completed safely."""
+
+
+@contextmanager
+def _store_lock(path: Path, shared: bool):
+    lock_path = path.with_name(f"{path.name}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a", encoding="utf-8") as lock_file:
+        lock_type = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(lock_file.fileno(), lock_type)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 class InterProcessLock:
     """
     Dual-layer concurrency lock combining threading.Lock (intra-process threads)
@@ -43,7 +61,7 @@ class InterProcessLock:
     def __enter__(self):
         self._thread_lock.acquire()
         try:
-            self._fd = open(self.lock_path, "w")
+            self._fd = open(self.lock_path, "a")
             fcntl.flock(self._fd.fileno(), fcntl.LOCK_EX)
             return self
         except Exception:
@@ -79,28 +97,23 @@ def load_json(filename: str | Path, default: Any = None, use_cache: bool = True)
     primary_path = _get_primary_path(filename)
     cache_key = str(primary_path)
     now = time.monotonic()
-    if use_cache and cache_key in _CACHE:
+    if use_cache and settings.USE_MOCK_DATA and cache_key in _CACHE:
         val, cached_time = _CACHE[cache_key]
         if now - cached_time < CACHE_TTL:
             return copy.deepcopy(val)
 
     if primary_path.exists():
         try:
-            with open(primary_path, encoding="utf-8") as f:
-                try:
-                    fcntl.flock(f.fileno(), fcntl.LOCK_SH)
+            with _store_lock(primary_path, shared=True):
+                with open(primary_path, encoding="utf-8") as f:
                     data = json.load(f)
                     _CACHE[cache_key] = (copy.deepcopy(data), now)
                     return data
-                finally:
-                    try:
-                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-                    except OSError:
-                        pass
-        except Exception as exc:
-            logger.error(f"Error loading primary data store {primary_path}: {exc}")
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.error("Unable to read data file %s.", primary_path.name)
+            raise PersistenceError(f"Unable to read data file {primary_path.name}.") from exc
 
-    fallback_val = default if default is not None else []
+    fallback_val = default
     if default is not None:
         save_json(filename, fallback_val)
     _CACHE[cache_key] = (copy.deepcopy(fallback_val), now)
@@ -116,29 +129,28 @@ def save_json(filename: str | Path, data: Any) -> None:
     primary_path = _get_primary_path(filename)
     cache_key = str(primary_path)
     dir_name = primary_path.parent
+    temp_name: str | None = None
     try:
-        # Atomic write pattern: write to temporary file in the same directory, then rename
-        with tempfile.NamedTemporaryFile("w", dir=dir_name, delete=False, encoding="utf-8") as tf:
-            temp_name = tf.name
-            try:
-                fcntl.flock(tf.fileno(), fcntl.LOCK_EX)
+        dir_name.mkdir(parents=True, exist_ok=True)
+        with _store_lock(primary_path, shared=False):
+            with tempfile.NamedTemporaryFile("w", dir=dir_name, delete=False, encoding="utf-8") as tf:
+                temp_name = tf.name
                 json.dump(data, tf, indent=2, default=str)
                 tf.flush()
                 os.fsync(tf.fileno())
-            finally:
-                try:
-                    fcntl.flock(tf.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
-        os.replace(temp_name, str(primary_path))
-        _CACHE[cache_key] = (copy.deepcopy(data), time.monotonic())
+            os.replace(temp_name, str(primary_path))
+            if settings.USE_MOCK_DATA:
+                _CACHE[cache_key] = (copy.deepcopy(data), time.monotonic())
+            else:
+                _CACHE.pop(cache_key, None)
     except Exception as exc:
-        logger.error(f"CRITICAL: Failed saving primary data store {primary_path}: {exc}")
-        if "temp_name" in locals() and os.path.exists(temp_name):
+        logger.error("Unable to persist data file %s.", primary_path.name)
+        if temp_name and os.path.exists(temp_name):
             try:
                 os.remove(temp_name)
             except OSError:
-                pass
+                logger.error("Unable to remove temporary data file for %s.", primary_path.name)
+        raise PersistenceError(f"Unable to persist data file {primary_path.name}.") from exc
 
 
 # ─── Appointments Store ───────────────────────────────────────────────────────
@@ -146,8 +158,8 @@ def save_json(filename: str | Path, data: Any) -> None:
 APPOINTMENTS_FILE = "appointments_sync.json"
 
 
-def get_all_appointments(hospital_id: str | None = None) -> list[dict[str, Any]]:
-    all_apts = load_json(APPOINTMENTS_FILE, default=[])
+def get_all_appointments(hospital_id: str | None = None, *, use_cache: bool = True) -> list[dict[str, Any]]:
+    all_apts = load_json(APPOINTMENTS_FILE, default=[], use_cache=use_cache)
     if hospital_id and hospital_id != "default":
         target = hospital_id.strip().lower()
         return [
@@ -159,7 +171,7 @@ def get_all_appointments(hospital_id: str | None = None) -> list[dict[str, Any]]
 
 
 def save_appointment(appointment: dict[str, Any]) -> list[dict[str, Any]]:
-    current = get_all_appointments()
+    current = get_all_appointments(use_cache=False)
     # Check if exists to update
     existing_idx = next((i for i, a in enumerate(current) if a.get("id") == appointment.get("id")), None)
     if existing_idx is not None:
@@ -223,8 +235,8 @@ def update_invoice(invoice_id: str, updates: dict[str, Any]) -> dict[str, Any] |
 BLOCKED_DATES_FILE = "calendar_sync.json"
 
 
-def get_all_blocked_dates() -> list[dict[str, Any]]:
-    return load_json(BLOCKED_DATES_FILE, default=[])
+def get_all_blocked_dates(*, use_cache: bool = True) -> list[dict[str, Any]]:
+    return load_json(BLOCKED_DATES_FILE, default=[], use_cache=use_cache)
 
 
 def save_blocked_dates(dates: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -258,8 +270,9 @@ def get_patient_medical_file(patient_id: str) -> dict[str, Any] | None:
     summaries = get_all_visit_summaries()
     if patient_id in summaries:
         return summaries[patient_id]
-    # Return placeholder patient record
-    return {"patientId": patient_id, "patientName": f"Patient ({patient_id})", "visits": []}
+    if settings.USE_MOCK_DATA:
+        return {"patientId": patient_id, "patientName": f"Patient ({patient_id})", "visits": []}
+    return None
 
 
 def get_patient_prescribed_remedies(patient_id: str) -> list[dict[str, Any]]:

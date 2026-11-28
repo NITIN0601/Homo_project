@@ -5,11 +5,13 @@ and intelligent fallback reassignments when the treating doctor is unavailable o
 """
 
 import logging
-from datetime import datetime, timedelta
 from typing import Any
 
 from services.data_store import load_json
-from services.doctor_service import get_all_doctors, list_doctors
+from services.doctor_service import list_doctors
+from services import hospital_service
+from services.data_store import get_all_appointments, get_all_blocked_dates
+from services.scheduling_service import slot_capacity
 
 logger = logging.getLogger("continuity_service")
 
@@ -39,8 +41,10 @@ def _format_doctor_summary(doc: dict[str, Any] | None) -> dict[str, Any] | None:
         "specialties": doc.get("specialties") or ["General Medicine"],
         "avatar_url": doc.get("avatarUrl") or "/assets/doctor-placeholder.jpg",
         "is_active": doc.get("isActive", True),
-        "calendar_id": doc.get("calendarId", "primary"),
+        "calendar_id": doc.get("calendarId"),
         "is_primary": doc.get("isPrimary", False),
+        "consultation_fee": doc.get("consultationFee"),
+        "availability": doc.get("availability") or {},
     }
 
 
@@ -61,13 +65,10 @@ def resolve_patient_doctor_continuity(
     clean_hosp = (hospital_id or "default").strip().lower()
     raw_ident = (patient_identifier or "").strip()
     clean_ident_lower = raw_ident.lower()
-    clean_phone_val = _clean_phone(raw_ident)
+    clean_phone_val = _clean_phone(raw_ident) if "@" not in raw_ident else ""
 
     # 1. Load all hospital doctors
     hospital_docs = list_doctors(hospital_id=clean_hosp, active_only=False)
-    if not hospital_docs:
-        # Fallback to system default
-        hospital_docs = get_all_doctors()
 
     active_hospital_docs = [d for d in hospital_docs if d.get("isActive", True)]
     active_summaries = [_format_doctor_summary(d) for d in active_hospital_docs if d]
@@ -96,7 +97,7 @@ def resolve_patient_doctor_continuity(
 
     for apt in all_apts:
         apt_hosp = (apt.get("hospitalId") or "").strip().lower()
-        if clean_hosp and apt_hosp and apt_hosp != clean_hosp:
+        if apt_hosp != clean_hosp:
             continue
 
         apt_email = (apt.get("patientEmail") or apt.get("user_email") or "").strip().lower()
@@ -104,12 +105,12 @@ def resolve_patient_doctor_continuity(
 
         is_email_match = bool(clean_ident_lower and apt_email and clean_ident_lower == apt_email)
         is_phone_match = bool(
-            clean_phone_val and apt_phone and (clean_phone_val in apt_phone or apt_phone in clean_phone_val)
+            clean_phone_val and apt_phone and clean_phone_val == apt_phone
         )
 
         if is_email_match or is_phone_match:
             # Exclude cancelled appointments when determining continuity of care
-            if apt.get("status") != "Cancelled":
+            if apt.get("status") in ("In Consultation", "Completed") and apt.get("doctorId"):
                 patient_apts.append(apt)
 
     # Sort descending by date + time
@@ -179,23 +180,16 @@ def resolve_patient_doctor_continuity(
         doc_id = doc_profile.get("id")
         is_slot_taken = False
         if preferred_slot:
-            is_slot_taken = any(
-                a.get("doctorId") == doc_id
-                and a.get("date") == preferred_date
-                and (a.get("slot") == preferred_slot or a.get("time") == preferred_slot)
-                and a.get("status") != "Cancelled"
-                for a in all_apts
-            )
+            hospital = hospital_service.get_hospital(clean_hosp)
+            capacity = slot_capacity(hospital, active_hospital_docs, get_all_appointments(use_cache=False),
+                                     get_all_blocked_dates(), preferred_date, preferred_slot)
+            is_slot_taken = doc_id not in capacity["available_doctor_ids"]
 
         if is_slot_taken:
             # Find next alternate doctor in hospital who is free
-            alternate_colleague = next((d for d in active_hospital_docs if d.get("id") != doc_id), None)
-            # Compute a recommended next available date (+1 to +3 days)
-            try:
-                base_dt = datetime.strptime(preferred_date, "%Y-%m-%d")
-                next_date = (base_dt + timedelta(days=2)).strftime("%Y-%m-%d")
-            except Exception:
-                next_date = None
+            alternate_colleague = next(
+                (d for d in active_hospital_docs if d["id"] != doc_id and d["id"] in capacity["available_doctor_ids"]), None)
+            next_date = None
 
             return {
                 "is_returning_patient": True,

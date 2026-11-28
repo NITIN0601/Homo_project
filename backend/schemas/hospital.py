@@ -2,7 +2,9 @@
 Hospital & Doctor Domain Schemas for Multi-Tenant Management.
 """
 
-from pydantic import BaseModel, Field
+from core.google_review_links import validate_google_review_url
+from core.tenant_domains import normalize_tenant_domain
+from pydantic import BaseModel, Field, field_validator
 
 
 class HospitalDeploymentSchema(BaseModel):
@@ -80,6 +82,8 @@ class HospitalCreateRequest(BaseModel):
     domain: str | None = Field(default=None, example="citycare.org")
     phone: str = Field(default="+91 98450 12345", example="+91 98450 12345")
     email: str = Field(default="admin@citycare.org", example="admin@citycare.org")
+    google_review_url: str = Field(default="", max_length=2048)
+    google_place_id: str = Field(default="", max_length=256)
     street: str | None = Field(default=None, example="123 Health Ave")
     city: str | None = Field(default="Bengaluru", example="Bengaluru")
     state: str | None = Field(default="Karnataka", example="Karnataka")
@@ -106,13 +110,40 @@ class HospitalCreateRequest(BaseModel):
         description="Feature flag overrides (enableECommerce, enableVoiceStudio, etc.)",
     )
 
+    @field_validator("google_review_url")
+    @classmethod
+    def validate_review_url(cls, value: str) -> str:
+        return validate_google_review_url(value)
+
+    @field_validator("domain")
+    @classmethod
+    def validate_domain(cls, value: str | None) -> str | None:
+        return normalize_tenant_domain(value)
+
+
+class DoctorWeeklyScheduleSchema(BaseModel):
+    offDays: list[str] = Field(default_factory=list)
+    holidays: list[str] = Field(default_factory=list)
+    appointmentOnlyDays: list[str] = Field(default_factory=list)
+    walkinDays: list[str] = Field(default_factory=list)
+
+
+class DoctorAvailabilitySchema(BaseModel):
+    timezone: str | None = None
+    days: str | None = None
+    morningHours: str | None = None
+    eveningHours: str | None = None
+    consultationFee: float | None = Field(default=None, ge=0)
+    schedule: DoctorWeeklyScheduleSchema | None = None
+    telemedicineOnly: bool = False
+
 
 class DoctorCreateRequest(BaseModel):
     hospital_id: str = Field(..., example="default", description="Hospital tenant this practitioner belongs to")
-    name: str = Field(..., example="Dr. Jane Doe, MD")
+    name: str = Field(..., min_length=1, example="Dr. Jane Doe, MD")
     short_name: str | None = Field(default=None, example="Dr. Jane Doe")
     title: str | None = Field(default=None, example="Senior Consultant Physician")
-    email: str = Field(..., example="jane.doe@hospital.org")
+    email: str = Field(..., min_length=3, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$", example="jane.doe@hospital.org")
     phone: str | None = Field(default="+91 98450 12345", example="+91 98450 12345")
     qualifications: str = Field(default="BHMS, MD", example="BHMS, MD")
     experience_years: int = Field(default=5, ge=0, example=5)
@@ -120,10 +151,19 @@ class DoctorCreateRequest(BaseModel):
     bio: str | None = Field(default=None, example="Experienced homeopathic clinician.")
     reg_no: str | None = Field(default=None, example="MED-REG-2026-001")
     is_primary: bool = Field(default=False, example=False)
+    calendar_id: str | None = Field(default=None, description="Independently configured doctor calendar; optional.")
+    consultation_fee: float = Field(default=750, ge=0)
+    availability: DoctorAvailabilitySchema = Field(default_factory=DoctorAvailabilitySchema)
 
 
 class DevModeToggleRequest(BaseModel):
     use_mock_data: bool = Field(..., description="True to activate Mock Dev Data, False for Production DB/PostgreSQL")
+
+
+class AdminCustomizationPolicyRequest(BaseModel):
+    enabled: bool = False
+    sections: list[str] = Field(default_factory=list)
+    features: list[str] = Field(default_factory=list)
 
 
 class HospitalOnboardRequest(BaseModel):
@@ -132,8 +172,11 @@ class HospitalOnboardRequest(BaseModel):
     name: str = Field(..., example="Apollo Health City")
     short_name: str | None = Field(default=None, example="Apollo Care")
     tagline: str | None = Field(default="Clinical Excellence Everywhere")
+    domain: str | None = Field(default=None, example="clinic.example.com")
     phone: str = Field(default="+91 80 4900 1122")
     email: str = Field(default="admin@apollocare.in")
+    google_review_url: str = Field(default="", max_length=2048)
+    google_place_id: str = Field(default="", max_length=256)
     street: str | None = Field(default="Jubilee Hills")
     city: str | None = Field(default="Hyderabad")
     state: str | None = Field(default="Telangana")
@@ -165,6 +208,7 @@ class HospitalOnboardRequest(BaseModel):
     timezone: str | None = Field(default="Asia/Kolkata", example="Asia/Kolkata")
     morning_hours: str | None = Field(default="10:00 AM – 01:30 PM", example="10:00 AM – 01:30 PM")
     evening_hours: str | None = Field(default="05:00 PM – 08:30 PM", example="05:00 PM – 08:30 PM")
+    available_days: str | None = Field(default="Monday – Saturday")
     sunday_policy: str | None = Field(default="Prior Appointment Only", example="Prior Appointment Only")
 
     # Feature / Capability Toggles (What Doctor & Patient can view/use)
@@ -172,6 +216,7 @@ class HospitalOnboardRequest(BaseModel):
         default=None,
         description="Feature flag overrides (Doctor portal & Patient portal capabilities)",
     )
+    admin_customization: AdminCustomizationPolicyRequest | None = None
 
     # Doctor details
     doctor_name: str = Field(..., example="Dr. Rajesh Sharma")
@@ -186,6 +231,17 @@ class HospitalOnboardRequest(BaseModel):
     doctor_available_days: str | None = Field(default="Monday – Saturday", example="Monday – Saturday")
     doctor_consultation_fee: float | None = Field(default=750.0, ge=0, example=750.0)
 
+    @field_validator("google_review_url")
+    @classmethod
+    def validate_review_url(cls, value: str) -> str:
+        return validate_google_review_url(value)
+
+    @field_validator("domain")
+    @classmethod
+    def validate_domain(cls, value: str | None) -> str | None:
+        return normalize_tenant_domain(value)
+
 
 class HospitalFeaturesUpdateRequest(BaseModel):
     features: dict[str, bool] = Field(..., description="Map of feature toggles for doctor and patient views")
+    adminCustomization: AdminCustomizationPolicyRequest | None = None

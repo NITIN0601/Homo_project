@@ -1,10 +1,12 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useId } from "react";
 import { Modal } from "../../../shared/ui";
-import { MORNING_SLOTS, EVENING_SLOTS, ALL_TIME_SLOTS } from "../../../core/config";
+import { MORNING_SLOTS, EVENING_SLOTS } from "../../../core/config";
 import { useToast } from "@shared/ui";
 import { BLOCKING_REASON_TEMPLATES } from "../model/calendarConstants";
 
 export interface BlockDateTimeConfig {
+  hospitalId?: string;
+  doctorId?: string | null;
   allDay?: boolean;
   startTime?: string;
   endTime?: string;
@@ -22,8 +24,11 @@ export interface BlockDateFormProps {
     reason: string,
     type: "ooo" | "holiday" | "leave",
     timeConfig: BlockDateTimeConfig
-  ) => void;
+  ) => void | Promise<void>;
+  morningSlots?: readonly string[];
+  eveningSlots?: readonly string[];
   onCancel?: () => void;
+  modalOnClose?: () => void;
 }
 
 export const BlockDateForm: React.FC<BlockDateFormProps> = ({
@@ -33,18 +38,23 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
   onEndDateChange,
   onSubmitBlock,
   onCancel,
+  modalOnClose,
+  morningSlots = MORNING_SLOTS,
+  eveningSlots = EVENING_SLOTS,
 }) => {
   const toast = useToast();
+  const formId = useId();
 
   const [type, setType] = useState<"ooo" | "holiday" | "leave">("ooo");
   const [reason, setReason] = useState(BLOCKING_REASON_TEMPLATES.ooo[0]);
   const [blockDurationType, setBlockDurationType] = useState<"all_day" | "time_based">("all_day");
   const [timePreset, setTimePreset] = useState<"morning" | "evening" | "custom">("morning");
-  const [selectedSlots, setSelectedSlots] = useState<string[]>([...MORNING_SLOTS]);
-  const [startTime, setStartTime] = useState("10:00");
-  const [endTime, setEndTime] = useState("12:30");
+  const [selectedSlots, setSelectedSlots] = useState<string[]>([...morningSlots]);
+  const [startTime, setStartTime] = useState(morningSlots[0] || "");
+  const [endTime, setEndTime] = useState(morningSlots.at(-1) || "");
+  const [saving, setSaving] = useState(false);
 
-  const allAvailableSlots = ALL_TIME_SLOTS;
+  const allAvailableSlots = [...morningSlots, ...eveningSlots];
 
   const computedDayCount = useMemo(() => {
     if (!startDate) return 0;
@@ -68,18 +78,18 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
   const handleSelectPreset = (preset: "morning" | "evening" | "custom") => {
     setTimePreset(preset);
     if (preset === "morning") {
-      setSelectedSlots([...MORNING_SLOTS]);
-      setStartTime("10:00");
-      setEndTime("12:30");
+      setSelectedSlots([...morningSlots]);
+      setStartTime(morningSlots[0] || "");
+      setEndTime(morningSlots.at(-1) || "");
     } else if (preset === "evening") {
-      setSelectedSlots([...EVENING_SLOTS]);
-      setStartTime("17:30");
-      setEndTime("19:30");
+      setSelectedSlots([...eveningSlots]);
+      setStartTime(eveningSlots[0] || "");
+      setEndTime(eveningSlots.at(-1) || "");
     } else {
       if (selectedSlots.length === 0) {
-        setSelectedSlots(["10:00", "10:30"]);
-        setStartTime("10:00");
-        setEndTime("10:30");
+        setSelectedSlots(allAvailableSlots.slice(0, 2));
+        setStartTime(allAvailableSlots[0] || "");
+        setEndTime(allAvailableSlots[1] || allAvailableSlots[0] || "");
       }
     }
   };
@@ -104,7 +114,7 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
   const handleSelectAllMorning = () => {
     setTimePreset("custom");
     setSelectedSlots((prev) => {
-      const merged = Array.from(new Set([...prev, ...MORNING_SLOTS])).sort();
+      const merged = Array.from(new Set([...prev, ...morningSlots])).sort();
       if (merged.length > 0) {
         setStartTime(merged[0]);
         setEndTime(merged[merged.length - 1]);
@@ -116,7 +126,7 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
   const handleSelectAllEvening = () => {
     setTimePreset("custom");
     setSelectedSlots((prev) => {
-      const merged = Array.from(new Set([...prev, ...EVENING_SLOTS])).sort();
+      const merged = Array.from(new Set([...prev, ...eveningSlots])).sort();
       if (merged.length > 0) {
         setStartTime(merged[0]);
         setEndTime(merged[merged.length - 1]);
@@ -139,9 +149,9 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
     setEndTime("");
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!startDate) return;
+    if (!startDate || saving) return;
 
     if (blockDurationType === "time_based" && selectedSlots.length === 0 && (!startTime || !endTime)) {
       toast.warning("Please select at least one time slot or enter a start/end time window.");
@@ -160,19 +170,41 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
             allDay: true,
           };
 
-    onSubmitBlock(startDate, endDate, reason, type, timeConfig);
+    setSaving(true);
+    try {
+      await onSubmitBlock(startDate, endDate, reason, type, timeConfig);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Calendar block could not be saved.");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  return (
+  const actions = (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {onCancel && (
+        <button type="button" onClick={onCancel} className="px-4 py-2.5 rounded-xl border border-stone-200 hover:bg-stone-100 font-bold text-xs text-stone-600 transition-colors cursor-pointer">
+          Cancel
+        </button>
+      )}
+      <button type="submit" form={formId} disabled={saving} className="px-6 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-black text-xs shadow-md transition-all active:scale-95 cursor-pointer">
+        {blockDurationType === "all_day"
+          ? `🏖️ Block Selected Dates (${computedDayCount} ${computedDayCount === 1 ? "Day" : "Days"} — Full Day)`
+          : `⏱️ Block Selected Time Slots (${computedDayCount} ${computedDayCount === 1 ? "Day" : "Days"} × ${selectedSlots.length} Slots)`}
+      </button>
+    </div>
+  );
+
+  const content = (
     <div className="bg-white rounded-3xl card-shadow border border-stone-100 p-5 space-y-4 text-xs">
       <div className="border-b border-stone-100 pb-2.5 flex items-center justify-between">
         <h3 className="font-extrabold text-stone-900 text-sm flex items-center gap-2">
-          <span>📅</span> Block Hospital Dates &amp; Time Slots
+          <span>📅</span> Block Calendar Dates &amp; Time Slots
         </h3>
         <span className="text-[11px] text-stone-400 font-medium">Single Day or Date Range</span>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form id={formId} onSubmit={handleSubmit} className="space-y-4">
         {/* Date pickers (Start Date & Optional End Date) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -368,7 +400,7 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
               <div>
                 <span className="text-[10px] font-bold text-stone-500 block mb-1">Morning Slots:</span>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {MORNING_SLOTS.map((s) => {
+                  {morningSlots.map((s) => {
                     const isSelected = selectedSlots.includes(s);
                     return (
                       <button
@@ -393,7 +425,7 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
               <div>
                 <span className="text-[10px] font-bold text-stone-500 block mb-1">Evening Slots:</span>
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
-                  {EVENING_SLOTS.map((s) => {
+                  {eveningSlots.map((s) => {
                     const isSelected = selectedSlots.includes(s);
                     return (
                       <button
@@ -437,7 +469,7 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
 
             <div>
               <label className="font-extrabold text-stone-700 uppercase tracking-wide text-[10px]">
-                Reason (Displayed to Patients) *
+                Reason (Private Staff Notice) *
               </label>
               <input
                 type="text"
@@ -477,35 +509,22 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
           </div>
         </div>
 
-        {/* Action Buttons */}
-        <div className="pt-2 flex items-center justify-end gap-2">
-          {onCancel && (
-            <button
-              type="button"
-              onClick={onCancel}
-              className="px-4 py-2.5 rounded-xl border border-stone-200 hover:bg-stone-100 font-bold text-xs text-stone-600 transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
-          )}
-          <button
-            type="submit"
-            className="px-6 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-black text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
-          >
-            {blockDurationType === "all_day" ? (
-              <>
-                <span>🏖️</span> Block Selected Dates ({computedDayCount} {computedDayCount === 1 ? "Day" : "Days"} — Full Day)
-              </>
-            ) : (
-              <>
-                <span>⏱️</span> Block Selected Time Slots ({computedDayCount} {computedDayCount === 1 ? "Day" : "Days"} × {selectedSlots.length} Slots)
-              </>
-            )}
-          </button>
-        </div>
+        {!modalOnClose && actions}
       </form>
     </div>
   );
+  return modalOnClose ? (
+    <Modal
+      isOpen
+      onClose={modalOnClose}
+      title="Block Hospital Dates & Time Slots"
+      subtitle="Manage Leave, Public Holidays, and Doctor Out of Office availability"
+      size="md"
+      footer={actions}
+    >
+      {content}
+    </Modal>
+  ) : content;
 };
 
 export interface BlockDateModalProps {
@@ -521,7 +540,7 @@ export interface BlockDateModalProps {
     reason: string,
     type: "ooo" | "holiday" | "leave",
     timeConfig: BlockDateTimeConfig
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 export const BlockDateModal: React.FC<BlockDateModalProps> = ({
@@ -536,27 +555,19 @@ export const BlockDateModal: React.FC<BlockDateModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <Modal
-      isOpen={true}
-      onClose={onClose}
-      title="Block Hospital Dates & Time Slots"
-      subtitle="Manage Leave, Public Holidays, and Doctor Out of Office availability"
-      size="md"
-    >
-      <div className="p-4 sm:p-6">
-        <BlockDateForm
-          startDate={startDate}
-          endDate={endDate}
-          onStartDateChange={onStartDateChange}
-          onEndDateChange={onEndDateChange}
-          onSubmitBlock={(s, e, r, t, tc) => {
-            onSubmitBlock(s, e, r, t, tc);
-            onClose();
-          }}
-          onCancel={onClose}
-        />
-      </div>
-    </Modal>
+    <BlockDateForm
+      modalOnClose={onClose}
+      startDate={startDate}
+      endDate={endDate}
+      onStartDateChange={onStartDateChange}
+      onEndDateChange={onEndDateChange}
+      onSubmitBlock={(s, e, r, t, tc) => {
+        const result = onSubmitBlock(s, e, r, t, tc);
+        if (result) return result.then(onClose);
+        onClose();
+      }}
+      onCancel={onClose}
+    />
   );
 };
 

@@ -13,6 +13,7 @@ export interface FeatureToggleGroupProps {
   category?: "all" | "hospital" | "doctor" | "patient";
   className?: string;
   readOnly?: boolean;
+  editableFeatures?: readonly (keyof HospitalFeatures)[];
 }
 
 export const FeatureToggleGroup: React.FC<FeatureToggleGroupProps> = ({
@@ -21,19 +22,15 @@ export const FeatureToggleGroup: React.FC<FeatureToggleGroupProps> = ({
   category = "all",
   className = "",
   readOnly = false,
+  editableFeatures,
 }) => {
   const handleFeatureChange = (key: keyof HospitalFeatures, val: boolean) => {
     onChange(key, val);
-    // Eliminate duplicate/desync between enableOnlinePayments and enableCustomerPayments
-    if (key === "enableOnlinePayments") {
-      onChange("enableCustomerPayments", val);
-    } else if (key === "enableCustomerPayments") {
-      onChange("enableOnlinePayments", val);
-    }
   };
 
   const renderFeatureItem = (feat: FeatureDefinition, accentColor: "sky" | "indigo" | "emerald") => {
     const isChecked = (features as unknown as Record<string, boolean | undefined>)[feat.key as string] !== false;
+    const disabled = readOnly || (editableFeatures !== undefined && !editableFeatures.includes(feat.key));
     const checkboxClass =
       accentColor === "sky"
         ? "accent-sky-600 text-sky-600"
@@ -51,13 +48,13 @@ export const FeatureToggleGroup: React.FC<FeatureToggleGroupProps> = ({
       <label
         key={String(feat.key)}
         className={`flex items-start gap-3 p-3 rounded-xl border transition-all select-none ${
-          readOnly ? "cursor-default opacity-85" : "cursor-pointer hover:border-stone-300"
+          disabled ? "cursor-default opacity-85" : "cursor-pointer hover:border-stone-300"
         } ${isChecked ? activeBorderClass : "border-stone-200/80 bg-stone-50/50 opacity-75"}`}
       >
         <input
           type="checkbox"
           checked={isChecked}
-          disabled={readOnly}
+          disabled={disabled}
           onChange={(e) => handleFeatureChange(feat.key as keyof HospitalFeatures, e.target.checked)}
           className={`w-4 h-4 rounded mt-0.5 shrink-0 ${checkboxClass}`}
         />

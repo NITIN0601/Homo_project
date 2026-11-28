@@ -1,4 +1,4 @@
-import { apiFetch, serverFetch, USE, BASE } from "../../../core/api/client/httpClient";
+import { apiFetch, serverFetch, USE } from "../../../core/api/client/httpClient";
 import { HOSPITAL } from "../../../core/config";
 import { formatDateShort } from "../../../shared/utils/format";
 import { clinicalStorageService } from "./clinicalStorageService";
@@ -45,14 +45,10 @@ export const clinicalService = {
     },
 
     uploadPrescription: async (patientId: string, imageUri: string): Promise<VisitSummaryRecord> => {
-      const storedImageUri = await clinicalStorageService.uploadClinicalImage(imageUri, patientId);
       if (USE) {
-        const formData = new FormData();
-        formData.append("prescription_file", imageUri);
-        const res = await fetch(`${BASE}/patients/${patientId}/upload-prescription`, { method: "POST", body: formData });
-        if (!res.ok) throw new Error("Upload failed");
-        return res.json();
+        throw new Error("Prescription upload and parsing are not configured.");
       }
+      const storedImageUri = await clinicalStorageService.uploadClinicalImage(imageUri, patientId);
       // Mock OCR parse response
       return {
         id:        `vis-${Date.now()}`,

@@ -9,8 +9,27 @@ export interface CustomerFeedback {
   comments: string;
   recoveryStatus?: string;
   submittedAt: string;
-  googleReviewSyncUrl?: string;
-  publishedToGoogle?: boolean;
+}
+
+export const getCustomerFeedbackStorageKey = (tenantId: string): string =>
+  `ehr_customer_feedbacks:${encodeURIComponent(tenantId)}`;
+
+export function isCustomerFeedbackList(value: unknown): value is CustomerFeedback[] {
+  return Array.isArray(value) && value.every((item) =>
+    typeof item === "object" &&
+    item !== null &&
+    typeof item.id === "string" &&
+    typeof item.patientId === "string" &&
+    typeof item.patientName === "string" &&
+    typeof item.rating === "number" &&
+    item.rating >= 1 &&
+    item.rating <= 5 &&
+    typeof item.status === "string" &&
+    ["pending", "approved", "hidden", "deleted"].includes(item.status) &&
+    typeof item.topic === "string" &&
+    typeof item.comments === "string" &&
+    typeof item.submittedAt === "string"
+  );
 }
 
 export const INITIAL_CUSTOMER_FEEDBACKS: CustomerFeedback[] = [
@@ -25,7 +44,6 @@ export const INITIAL_CUSTOMER_FEEDBACKS: CustomerFeedback[] = [
     comments: "Doctor took exceptional time to listen to my chronic migraine symptoms and triggers. The holistic assessment was incredibly thorough.",
     recoveryStatus: "Significantly Better",
     submittedAt: "2026-10-18 11:30 AM",
-    publishedToGoogle: true,
   },
   {
     id: "fb-102",
@@ -38,7 +56,6 @@ export const INITIAL_CUSTOMER_FEEDBACKS: CustomerFeedback[] = [
     comments: "Knee swelling subsided remarkably within 2 weeks of Arnica and Rhus Tox. Very satisfied with the individualized treatment approach.",
     recoveryStatus: "Moderate Relief / Improving",
     submittedAt: "2026-10-24 04:15 PM",
-    publishedToGoogle: false,
   },
   {
     id: "fb-103",
@@ -51,7 +68,6 @@ export const INITIAL_CUSTOMER_FEEDBACKS: CustomerFeedback[] = [
     comments: "Clean clinic ambiance and on-time appointment without long waiting room delays. Online medicine courier arrived within 48 hours.",
     recoveryStatus: "Significantly Better",
     submittedAt: "2026-10-28 02:00 PM",
-    publishedToGoogle: true,
   },
 ];
 

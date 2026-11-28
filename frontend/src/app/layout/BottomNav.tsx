@@ -1,5 +1,5 @@
 import React from "react";
-import { useApp } from "../store/AppContext";
+import { useAuth, useNavigation } from "../store";
 import { useTenant } from "../../core/tenancy/branding/ThemeProvider";
 import {
   THEME_COLORS,
@@ -9,9 +9,9 @@ import {
 } from "../../core/config";
 
 const BottomNav: React.FC = () => {
-  const { state, navigateTo } = useApp();
+  const { authUser } = useAuth();
+  const { activePage, navigateTo } = useNavigation();
   const { tenant } = useTenant();
-  const { activePage, authUser } = state;
 
   // Hide mobile bottom nav completely on Super Admin console
   if (activePage === "super-admin-dashboard" || authUser?.role === "super_admin") {
@@ -23,6 +23,7 @@ const BottomNav: React.FC = () => {
     ? ADMIN_NAV_ITEMS
     : PATIENT_NAV_ITEMS.filter((item) => {
         if (item.id === "visit-summary" && !authUser) return false;
+        if (item.id === "google-reviews" && !tenant.features.enableGoogleReviews) return false;
         if (item.id === "order-medicine" && !tenant.features.enableECommerce) return false;
         return true;
       });

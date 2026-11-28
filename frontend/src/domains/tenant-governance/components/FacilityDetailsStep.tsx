@@ -67,6 +67,20 @@ export const FacilityDetailsStep: React.FC<FacilityDetailsStepProps> = ({
         </div>
       </div>
 
+      <div>
+        <label className="text-[10px] font-bold text-stone-600 uppercase">Custom Tenant Domain (optional)</label>
+        <input
+          type="text"
+          value={form.domain}
+          onChange={(e) => updateField("domain", e.target.value)}
+          placeholder="e.g. care.example.com"
+          className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2 text-xs bg-stone-50 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+        />
+        <p className="mt-1 text-[10px] text-stone-500">
+          Enter a hostname only. If blank, the tenant slug is used on the platform domain.
+        </p>
+      </div>
+
       {/* Facility Classification & Dynamic Terminology */}
       <div className="p-3 bg-white rounded-xl border border-stone-200/90 space-y-2">
         <div className="flex items-center justify-between">

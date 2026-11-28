@@ -14,6 +14,14 @@ from services.hospital_service import get_hospital, save_hospital
 
 logger = logging.getLogger("social_media_service")
 
+PUBLIC_SOCIAL_FIELDS = {
+    "whatsapp": {"enabled", "displayNumber", "customGreeting", "chatUrl"},
+    "instagram": {"enabled", "handle", "profileUrl", "autoReplyEnabled", "directBookingEnabled"},
+    "facebook": {"enabled", "pageUrl"},
+    "youtube": {"enabled", "channelUrl", "channelName"},
+    "linkedin": {"enabled", "companyUrl", "companyName"},
+}
+
 
 def get_default_social_config(hospital_name: str = "Healthcare Facility", phone: str = "+91 98450 12345") -> dict[str, Any]:
     """Provides initial draft social media and messaging configuration."""
@@ -65,6 +73,29 @@ def get_hospital_social_config(hospital_id: str | None) -> dict[str, Any]:
         h_phone = hospital.get("contact", {}).get("phone", settings.HOSPITAL_PHONE)
         social = get_default_social_config(h_name, h_phone)
     return social
+
+
+def public_social_config(social: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        channel: {key: value for key, value in config.items() if key in PUBLIC_SOCIAL_FIELDS[channel]}
+        for channel, config in social.items()
+        if channel in PUBLIC_SOCIAL_FIELDS and isinstance(config, dict)
+    }
+
+
+def social_integration_status(social: dict[str, Any]) -> dict[str, bool]:
+    requirements = {
+        "whatsapp": ("apiToken", "phoneNumberId"),
+        "instagram": ("accessToken", "accountId"),
+        "facebook": ("accessToken", "pageId"),
+        "youtube": ("channelUrl",),
+        "linkedin": ("companyUrl",),
+    }
+    return {
+        channel: isinstance(social.get(channel), dict)
+        and all(bool(social[channel].get(field)) for field in fields)
+        for channel, fields in requirements.items()
+    }
 
 
 async def send_hospital_whatsapp_message(

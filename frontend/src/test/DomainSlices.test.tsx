@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, it, expect } from "vitest";
 import { renderToString } from "react-dom/server";
+import { tokenStorage } from "../core/security/tokenStorage";
 import {
   AppProvider,
   useApp,
@@ -14,6 +15,19 @@ import {
 } from "../app/store";
 
 describe("Domain-Specific Context Slices & Facade Integration", () => {
+  it("clears the active token when the provider logout command is invoked", () => {
+    let logout = () => { throw new Error("Auth context was not provided"); };
+    const Consumer: React.FC = () => {
+      logout = useAuth().logout;
+      return null;
+    };
+
+    renderToString(<AppProvider><Consumer /></AppProvider>);
+    tokenStorage.setToken("test-token");
+    logout();
+    expect(tokenStorage.getToken()).toBeNull();
+  });
+
   it("provides useAuth hook inside AppProvider", () => {
     let capturedAuth: ReturnType<typeof useAuth> | null = null;
     const Consumer: React.FC = () => {

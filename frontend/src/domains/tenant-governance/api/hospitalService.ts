@@ -1,4 +1,5 @@
 import { apiFetch, USE } from "../../../core/api/client/httpClient";
+import type { AdminCustomizationPolicy, HospitalFeatures, HospitalTenantConfig } from "@core/types/tenant";
 
 export const hospitalService = {
   hospitals: {
@@ -7,18 +8,19 @@ export const hospitalService = {
       return { hospital_id: hospitalId, features: {} };
     },
     updateFeatures: async (hospitalId: string, features: Record<string, boolean>) => {
-      if (USE) {
-        return apiFetch<{ status: string; hospital_id: string; features: Record<string, boolean> }>(`/hospitals/${hospitalId}/features`, {
-          method: "PATCH",
-          body: JSON.stringify(features),
-        });
-      }
-      return { status: "updated", hospital_id: hospitalId, features };
+      if (!USE) throw new Error("Backend is disabled; feature settings were not saved.");
+      return apiFetch<{ status: string; hospital_id: string; features: Record<string, boolean> }>(`/hospitals/${hospitalId}/features`, {
+        method: "PATCH",
+        body: JSON.stringify(features),
+      });
     },
   },
 
   // ── Multi-Tenant Platform & Super Admin Management ────────────────────────────
   platform: {
+    getEnvironmentStatus: async () => {
+      return apiFetch<{ use_mock_data: boolean }>("/config/status");
+    },
     onboardHospital: async (payload: Record<string, unknown>) => {
       return apiFetch<{
         status: string;
@@ -26,22 +28,23 @@ export const hospitalService = {
         hospital: Record<string, unknown>;
         doctor: Record<string, unknown>;
         invite: Record<string, unknown>;
-        invite_url: string;
-        email_delivery: Record<string, unknown>;
+        invite_url: string | null;
+        email_delivery: { status?: string } | null;
       }>("/super-admin/onboard-hospital", {
         method: "POST",
         body: JSON.stringify(payload),
       });
     },
-    updateHospitalFeatures: async (hospitalId: string, features: Record<string, boolean>) => {
+    updateHospitalFeatures: async (hospitalId: string, features: Partial<HospitalFeatures>, adminCustomization?: AdminCustomizationPolicy) => {
       return apiFetch<{
         status: string;
         message: string;
         hospital_id: string;
         features: Record<string, boolean>;
-      }>(`/super-admin/hospitals/${hospitalId}/features`, {
+        adminCustomization: AdminCustomizationPolicy | null;
+      }>(`/super-admin/hospitals/${encodeURIComponent(hospitalId)}/features`, {
         method: "PUT",
-        body: JSON.stringify({ features }),
+        body: JSON.stringify({ features, adminCustomization }),
       });
     },
     updateHospital: async (hospitalId: string, payload: Record<string, unknown>) => {
@@ -83,10 +86,10 @@ export const hospitalService = {
       });
     },
     listHospitals: async (activeOnly = true) => {
-      return apiFetch<Record<string, unknown>[]>(`/hospitals?active_only=${activeOnly}`);
+      return apiFetch<HospitalTenantConfig[]>(`/hospitals?active_only=${activeOnly}`);
     },
     getHospital: async (hospitalId: string) => {
-      return apiFetch<Record<string, unknown>>(`/hospitals/${hospitalId}`);
+      return apiFetch<HospitalTenantConfig>(`/hospitals/${encodeURIComponent(hospitalId)}`);
     },
     deleteHospital: async (hospitalId: string, permanent = false) => {
       return apiFetch<{

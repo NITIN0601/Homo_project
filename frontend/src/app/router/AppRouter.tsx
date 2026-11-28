@@ -1,9 +1,10 @@
 import React, { Suspense } from "react";
-import { useApp } from "../store/AppContext";
+import { useNavigation } from "../store";
 import ProtectedRoute from "../../domains/iam-auth/components/ProtectedRoute";
 import HomePage from "../../domains/patient-engagement/pages/HomePage";
 
 const AboutPage = React.lazy(() => import("../../domains/patient-engagement/pages/AboutPage"));
+const GoogleReviewsPage = React.lazy(() => import("../../domains/patient-engagement/pages/GoogleReviewsPage"));
 const AppointmentsPage = React.lazy(() => import("../../domains/scheduling/pages/AppointmentsPage"));
 const CartPage = React.lazy(() => import("../../domains/dispensary-pharmacy/pages/CartPage"));
 const OrderMedicinePage = React.lazy(() => import("../../domains/dispensary-pharmacy/pages/OrderMedicinePage"));
@@ -24,16 +25,18 @@ export const PageLoader: React.FC = () => (
 );
 
 export const AppRouter: React.FC = () => {
-  const { state } = useApp();
+  const { activePage } = useNavigation();
 
   return (
     <Suspense fallback={<PageLoader />}>
       {(() => {
-        switch (state.activePage) {
+        switch (activePage) {
           case "home":
             return <HomePage />;
           case "about":
             return <AboutPage />;
+          case "google-reviews":
+            return <GoogleReviewsPage />;
           case "appointments":
             return <AppointmentsPage />;
           case "cart-page":

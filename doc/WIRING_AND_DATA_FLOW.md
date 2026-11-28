@@ -130,10 +130,13 @@ sequenceDiagram
 
 | User Action / UI Component | Frontend Client (`@app/api/apiServiceFacade` & Domains) | FastAPI Endpoint | Backend Router & Service | Persistence Target |
 | :--- | :--- | :--- | :--- | :--- |
-| **Login with Password / OTP** | `api.auth.login()` | `POST /api/v1/auth/login` | `routes/auth.py` (`services.auth_service`) | `clinic_accounts.json` / `clinic_users` |
+| **Login with Password + TOTP** | `api.auth.login()` / `api.auth.verifyMfa()` | `POST /api/v1/auth/login`, `POST /api/v1/auth/mfa/verify` | `routes/auth.py` (`services.team_service`) | PostgreSQL `clinic_users` and `tenant_memberships`; MFA secret encrypted at rest |
 | **Register Customer (Scoped)**| `api.auth.register()` | `POST /api/v1/auth/register` | `routes/auth.py` (`services.auth_service`) | `clinic_accounts.json` (max 1000/clinic) |
-| **Send User Invite Link** | `api.auth.invite()` | `POST /api/v1/auth/invite` | `routes/auth.py` (`services.auth_service`) | `backend/data/user_invites.json` |
-| **Accept Invite Link** | `api.auth.acceptInvite()` | `POST /api/v1/auth/accept-invite` | `routes/auth.py` (`services.auth_service`) | `clinic_accounts.json` / `clinic_users` |
+| **Send Partner Staff Invite** | `api.auth.invite()` | `POST /api/v1/auth/invite` | `routes/auth.py` (`services.team_service`) | PostgreSQL `tenant_invitations`; raw token delivered by email only |
+| **Accept Staff Invite + TOTP Setup** | `api.auth.acceptInvite()` / `api.auth.verifyMfa()` | `POST /api/v1/auth/accept-invite`, `POST /api/v1/auth/mfa/verify` | `routes/auth.py` (`services.team_service`) | PostgreSQL `clinic_users`, `tenant_memberships`, encrypted TOTP secret |
+| **List/Create Tenant Roles** | `api.team.roles()` / `api.team.createRole()` | `GET/POST /api/v1/team/roles` | `routes/team.py` (`services.team_service`) | PostgreSQL `tenant_roles` |
+| **List Tenant Members/Invites** | `api.team.members()` / `api.team.invitations()` | `GET /api/v1/team/members`, `/api/v1/team/invitations` | `routes/team.py` (`services.team_service`) | PostgreSQL `tenant_memberships`, `tenant_invitations` |
+| **Resend Partner Invite** | `api.team.resendInvitation()` | `POST /api/v1/team/invitations/{id}/resend` | `routes/team.py` (`services.team_service`) | Rotates email link and revokes previous invitation |
 | **Verify OTP** | `api.auth.verifyOtp()` | `POST /api/v1/auth/verify-otp` | `routes/auth.py` (`services.auth_service`) | In-memory OTP buffer |
 | **Refresh Access Token** | `api.auth.refresh()` | `POST /api/v1/auth/refresh` | `routes/auth.py` (`core.security`) | `revoked_tokens.json` (Rotates JTI) |
 | **Logout & Revoke Token** | `api.auth.logout()` | `POST /api/v1/auth/logout` | `routes/auth.py` (`core.security`) | `revoked_tokens.json` (Revokes JTI) |

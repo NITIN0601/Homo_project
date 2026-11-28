@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useId } from "react";
 import type { HospitalTenantConfig, HospitalDoctor } from "@core/types/tenant";
 import { Modal } from "../../../shared/ui/Modal";
 import { Button } from "../../../shared/ui/Button";
+import { Input } from "../../../shared/ui/Input";
 import { DoctorProfileFields, type DoctorProfileValues } from "../components/forms/DoctorProfileFields";
 
 export interface UpdateDoctorModalProps {
@@ -13,9 +14,11 @@ export interface UpdateDoctorModalProps {
     doctorId: string,
     updatedDoctor: HospitalDoctor
   ) => Promise<void> | void;
+  onCreateDoctor?: (hospitalId: string, doctor: HospitalDoctor) => Promise<void>;
 }
 
 interface UpdateDoctorBodyProps {
+  isOpen: boolean;
   hospital: HospitalTenantConfig;
   onClose: () => void;
   onSaveDoctor: (
@@ -23,13 +26,17 @@ interface UpdateDoctorBodyProps {
     doctorId: string,
     updatedDoctor: HospitalDoctor
   ) => Promise<void> | void;
+  onCreateDoctor?: (hospitalId: string, doctor: HospitalDoctor) => Promise<void>;
 }
 
 const UpdateDoctorBody: React.FC<UpdateDoctorBodyProps> = ({
+  isOpen,
   hospital,
   onClose,
   onSaveDoctor,
+  onCreateDoctor,
 }) => {
+  const formId = useId();
   const doctorRoster: HospitalDoctor[] = useMemo(() => {
     if (hospital.doctors && hospital.doctors.length > 0) {
       return hospital.doctors;
@@ -38,7 +45,13 @@ const UpdateDoctorBody: React.FC<UpdateDoctorBodyProps> = ({
   }, [hospital]);
 
   const [selectedDocIndex, setSelectedDocIndex] = useState(0);
-  const activeDoc = doctorRoster[selectedDocIndex] || hospital.doctor;
+  const newDoctor = useMemo<HospitalDoctor>(() => ({
+    name: "", title: "", regNo: "", experienceYears: 0, qualifications: "",
+    email: "", phone: "", specialties: [], consultationFee: 0,
+    availability: { timezone: hospital.hours?.timezone, morningHours: hospital.hours?.morningDisplay,
+      eveningHours: hospital.hours?.eveningDisplay },
+  }), [hospital.hours]);
+  const activeDoc = selectedDocIndex === -1 ? newDoctor : doctorRoster[selectedDocIndex] || hospital.doctor;
 
   const [formData, setFormData] = useState<HospitalDoctor>(() => ({
     ...activeDoc,
@@ -49,13 +62,13 @@ const UpdateDoctorBody: React.FC<UpdateDoctorBodyProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const doc = doctorRoster[selectedDocIndex] || hospital.doctor;
+    const doc = selectedDocIndex === -1 ? newDoctor : doctorRoster[selectedDocIndex] || hospital.doctor;
     setFormData({
       ...doc,
       specialties: doc.specialties || [],
     });
     setError(null);
-  }, [selectedDocIndex, doctorRoster, hospital.doctor]);
+  }, [selectedDocIndex, doctorRoster, hospital.doctor, newDoctor]);
 
   const doctorValues: DoctorProfileValues = {
     name: formData.name,
@@ -63,9 +76,9 @@ const UpdateDoctorBody: React.FC<UpdateDoctorBodyProps> = ({
     qualifications: formData.qualifications || "",
     experienceYears: formData.experienceYears || 0,
     regNo: formData.regNo || "",
-    consultationFee: formData.consultationFee || 750,
-    email: formData.email || hospital.contact.email,
-    phone: formData.phone || hospital.contact.phone,
+    consultationFee: formData.consultationFee ?? 0,
+    email: formData.email ?? hospital.contact.email,
+    phone: formData.phone ?? hospital.contact.phone,
     specialties: formData.specialties || [],
     aboutText: formData.aboutText || "",
     sharingPreferences: {
@@ -117,18 +130,42 @@ const UpdateDoctorBody: React.FC<UpdateDoctorBodyProps> = ({
     setIsSaving(true);
     setError(null);
     try {
-      const docId = updated.id || updated.email || `doc_${hospital.id}`;
-      await onSaveDoctor(hospital.id, docId, updated);
+      if (selectedDocIndex === -1) {
+        if (!onCreateDoctor) throw new Error("Doctor creation is not available.");
+        await onCreateDoctor(hospital.id, updated);
+      } else {
+        if (!updated.id) throw new Error("Select a registered doctor before saving.");
+        await onSaveDoctor(hospital.id, updated.id, updated);
+      }
       onClose();
-    } catch (err: any) {
-      setError(err?.message || "Failed to update doctor profile.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update doctor profile.");
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <form onSubmit={handleSave} className="space-y-5">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="lg"
+      title={<div className="flex items-center gap-2"><span className="text-xl">🩺</span><span>{selectedDocIndex === -1 ? "Add Physician to Roster" : "Update Physician Credentials"}</span></div>}
+      subtitle={`Manage doctor credentials, qualifications, fees, and bio for ${hospital.name}`}
+      footer={
+        <>
+          <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={isSaving}>Cancel</Button>
+          <Button type="submit" form={formId} variant="primary" size="sm" disabled={isSaving} className="bg-indigo-600 hover:bg-indigo-500 text-white">
+            {isSaving ? "Saving..." : selectedDocIndex === -1 ? "Add Doctor" : "Save Doctor Credentials"}
+          </Button>
+        </>
+      }
+    >
+    <form id={formId} onSubmit={handleSave} className="space-y-5">
+      {onCreateDoctor && <Button type="button" variant="secondary" disabled={isSaving}
+        onClick={() => setSelectedDocIndex(selectedDocIndex === -1 ? 0 : -1)}>
+        {selectedDocIndex === -1 ? "Edit existing physician" : "Add another doctor"}
+      </Button>}
       {/* Doctor Selector if multiple */}
       {doctorRoster.length > 1 && (
         <div className="bg-stone-50 p-3 rounded-2xl border border-stone-200">
@@ -165,29 +202,27 @@ const UpdateDoctorBody: React.FC<UpdateDoctorBodyProps> = ({
         onChange={handleDoctorChange}
         disabled={isSaving}
       />
-
-      {/* Modal Actions */}
-      <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-200">
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={onClose}
-          disabled={isSaving}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          size="sm"
-          disabled={isSaving}
-          className="bg-indigo-600 hover:bg-indigo-500 text-white"
-        >
-          {isSaving ? "Saving..." : "Save Doctor Credentials"}
-        </Button>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <Input label="Morning consultation hours" value={formData.availability?.morningHours || ""}
+          placeholder="10:00 - 13:00" onChange={(event) => setFormData((previous) => ({
+            ...previous, availability: { ...previous.availability, morningHours: event.target.value },
+          }))} />
+        <Input label="Evening consultation hours" value={formData.availability?.eveningHours || ""}
+          placeholder="17:00 - 20:00" onChange={(event) => setFormData((previous) => ({
+            ...previous, availability: { ...previous.availability, eveningHours: event.target.value },
+          }))} />
+        <Input label="Weekly days off (comma separated)" value={formData.availability?.schedule?.offDays?.join(", ") || ""}
+          placeholder="Sunday, Tuesday" onChange={(event) => setFormData((previous) => ({
+            ...previous, availability: { ...previous.availability, schedule: { ...previous.availability?.schedule,
+              offDays: event.target.value.split(",").map((day) => day.trim()).filter(Boolean) } },
+          }))} />
+        <Input label="Independent Google Calendar ID (optional)" value={formData.calendarId || ""}
+          onChange={(event) => setFormData((previous) => ({ ...previous, calendarId: event.target.value || null }))} />
       </div>
+      <p className="text-xs text-stone-500">This creates a physician profile and schedule, not an admin login. Without an independent calendar, appointments remain in the platform scheduler.</p>
+
     </form>
+    </Modal>
   );
 };
 
@@ -196,28 +231,18 @@ export const UpdateDoctorModal: React.FC<UpdateDoctorModalProps> = ({
   onClose,
   hospital,
   onSaveDoctor,
+  onCreateDoctor,
 }) => {
-  if (!hospital) return null;
+  if (!hospital || !isOpen) return null;
 
   return (
-    <Modal
+    <UpdateDoctorBody
       isOpen={isOpen}
+      hospital={hospital}
       onClose={onClose}
-      size="lg"
-      title={
-        <div className="flex items-center gap-2">
-          <span className="text-xl">🩺</span>
-          <span>Update Physician Credentials</span>
-        </div>
-      }
-      subtitle={`Manage doctor credentials, qualifications, fees, and bio for ${hospital.name}`}
-    >
-      <UpdateDoctorBody
-        hospital={hospital}
-        onClose={onClose}
-        onSaveDoctor={onSaveDoctor}
-      />
-    </Modal>
+      onSaveDoctor={onSaveDoctor}
+      onCreateDoctor={onCreateDoctor}
+    />
   );
 };
 

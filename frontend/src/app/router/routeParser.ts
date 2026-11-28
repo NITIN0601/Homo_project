@@ -9,6 +9,7 @@ export interface ParsedRoute {
 export const ROUTE_TITLE_MAP: Record<string, string> = {
   "/": "Gentle Healing, Lasting Wellness",
   "/about": "About Us",
+  "/google-reviews": "Google Reviews",
   "/appointments": "Book Consultation",
   "/cart": "Prescription & Medicine Cart",
   "/order-medicine": "Order Medicines & Dispensary",
@@ -79,6 +80,7 @@ export function parseRouteFromLocation(): ParsedRoute {
 
   // User / Patient routes
   if (rawPath === "/about") return { page: "about" };
+  if (rawPath === "/google-reviews") return { page: "google-reviews" };
   if (rawPath === "/appointments" || rawPath === "/book-appointment") return { page: "appointments" };
   if (rawPath === "/cart" || rawPath === "/cart-page") return { page: "cart-page" };
   if (rawPath === "/order-medicine" || rawPath === "/medicines" || rawPath === "/pharmacy") return { page: "order-medicine" };
@@ -119,6 +121,7 @@ export function getUrlForState(page: Page, adminTab?: AdminTab): string {
   if (page === "super-admin-dashboard") return "/super-admin";
   switch (page) {
     case "about":          return "/about";
+    case "google-reviews": return "/google-reviews";
     case "appointments":   return "/appointments";
     case "cart-page":      return "/cart";
     case "order-medicine": return "/order-medicine";

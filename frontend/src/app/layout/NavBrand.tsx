@@ -4,9 +4,18 @@ import type { HospitalFacade } from "../../core/tenancy/context/useHospital";
 interface NavBrandProps {
   hospital: HospitalFacade;
   onBrandClick: () => void;
+  isPlatformDashboard?: boolean;
+  isPlatformLanding?: boolean;
 }
 
-export const NavBrand: React.FC<NavBrandProps> = ({ hospital, onBrandClick }) => {
+export const NavBrand: React.FC<NavBrandProps> = ({ hospital, onBrandClick, isPlatformDashboard = false, isPlatformLanding = false }) => {
+  if (isPlatformDashboard || isPlatformLanding) {
+    return (
+      <button type="button" onClick={onBrandClick} className="font-extrabold text-indigo-950 cursor-pointer">
+        {isPlatformLanding ? "Healthcare Partner Platform" : "Platform Controller"}
+      </button>
+    );
+  }
   const brand = hospital;
   return (
     <button

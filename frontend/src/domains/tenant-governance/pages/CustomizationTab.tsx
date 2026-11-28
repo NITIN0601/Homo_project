@@ -1,10 +1,16 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { useTenant } from "@core/tenancy";
-import { useApp } from "@app/store";
+import { useAuth } from "@app/store";
 import { useToast } from "@shared/ui";
 import { getAllHospitalTenants } from "../../../core/config/tenants";
 import type { HospitalTenantConfig, AdminPasscode, CustomizationAuditLogEntry } from "@core/types/tenant";
-import { type CustomerFeedback, INITIAL_CUSTOMER_FEEDBACKS } from "@domains/patient-engagement";
+import {
+  getCustomerFeedbackStorageKey,
+  INITIAL_CUSTOMER_FEEDBACKS,
+  isCustomerFeedbackList,
+  type CustomerFeedback,
+  feedbackService,
+} from "@domains/patient-engagement";
 import { USE_MOCK_DATA } from "../../../core/config";
 import { FeatureToggleGroup } from "../components/FeatureToggleGroup";
 import { Button } from "../../../shared/ui";
@@ -35,6 +41,25 @@ const DEFAULT_PASSCODES: AdminPasscode[] = (!import.meta.env.PROD && USE_MOCK_DA
   },
 ] : [];
 
+function readFeedbackForTenant(tenantId: string): CustomerFeedback[] {
+  if (USE_MOCK_DATA && typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem(getCustomerFeedbackStorageKey(tenantId));
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (!isCustomerFeedbackList(parsed)) {
+          throw new Error("Stored feedback has an invalid format.");
+        }
+        return parsed;
+      }
+    } catch (error) {
+      console.error("Could not read clinic feedback from this browser.", error);
+      return [];
+    }
+  }
+  return USE_MOCK_DATA && tenantId === "agastya" ? INITIAL_CUSTOMER_FEEDBACKS : [];
+}
+
 const INITIAL_AUDIT_LOGS: CustomizationAuditLogEntry[] = [
   {
     id: "audit-init-1",
@@ -48,15 +73,33 @@ const INITIAL_AUDIT_LOGS: CustomizationAuditLogEntry[] = [
 
 export const CustomizationTab: React.FC = () => {
   const { tenant, setTenantId, updateTenant, resetTenantToDefaults } = useTenant();
-  const { state: appState } = useApp();
+  const { authUser } = useAuth();
   const toast = useToast();
 
-  const isSuperAdmin = appState.authUser?.role === "super_admin";
-  const currentAdminName = appState.authUser?.name || (isSuperAdmin ? "Super Admin" : "Doctor Admin");
-  const currentAdminId = appState.authUser?.id || "adm-001";
+  const isSuperAdmin = authUser?.role === "super_admin";
+  const policy = tenant.adminCustomization;
+  const assignedToTenant = authUser?.hospital_id?.toLowerCase() === tenant.id.toLowerCase();
+  const canCustomize = isSuperAdmin || (assignedToTenant && policy?.enabled === true);
+  const canEditSection = (section: "hospital" | "doctor" | "branding") =>
+    isSuperAdmin || (canCustomize && policy?.sections.includes(section) === true);
+  const editableFeatures = isSuperAdmin
+    ? undefined
+    : (canCustomize ? (policy?.features || []).filter((key) => (tenant.featureLimits || tenant.features)[key] !== false) : []);
+  const currentAdminName = authUser?.name || (isSuperAdmin ? "Super Admin" : "Doctor Admin");
+  const currentAdminId = authUser?.id || "adm-001";
 
   // Local form state initialized from active tenant
-  const [formData, setFormData] = useState<HospitalTenantConfig>(tenant);
+  const [formState, setFormState] = useState({ sourceTenant: tenant, value: tenant });
+  const formData = formState.sourceTenant === tenant ? formState.value : tenant;
+  const setFormData: React.Dispatch<React.SetStateAction<HospitalTenantConfig>> = (action) => {
+    setFormState((previous) => {
+      const current = previous.sourceTenant === tenant ? previous.value : tenant;
+      return {
+        sourceTenant: tenant,
+        value: typeof action === "function" ? action(current) : action,
+      };
+    });
+  };
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
   // Security Passcodes
@@ -86,20 +129,44 @@ export const CustomizationTab: React.FC = () => {
   const [isAddPasscodeModalOpen, setIsAddPasscodeModalOpen] = useState(false);
 
   // Customer Feedback & Google Reviews moderation state
-  const [feedbackList, setFeedbackList] = useState<CustomerFeedback[]>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const raw = localStorage.getItem("ehr_customer_feedbacks") || localStorage.getItem("agastya_customer_feedbacks");
-        if (raw) return JSON.parse(raw);
-      } catch { }
-    }
-    return INITIAL_CUSTOMER_FEEDBACKS;
-  });
+  const [feedbackByTenant, setFeedbackByTenant] = useState<Record<string, CustomerFeedback[]>>(
+    () => ({ [tenant.id]: readFeedbackForTenant(tenant.id) }),
+  );
+  const [feedbackLoading, setFeedbackLoading] = useState(!USE_MOCK_DATA);
+  const [feedbackLoadError, setFeedbackLoadError] = useState<string | null>(null);
+  const feedbackList = feedbackByTenant[tenant.id] ?? [];
 
-  // Synchronize when tenant switches
   useEffect(() => {
-    setFormData(tenant);
-  }, [tenant]);
+    if (USE_MOCK_DATA) {
+      setFeedbackByTenant((previous) => ({
+        ...previous,
+        [tenant.id]: previous[tenant.id] ?? readFeedbackForTenant(tenant.id),
+      }));
+      setFeedbackLoading(false);
+      setFeedbackLoadError(null);
+      return;
+    }
+
+    let active = true;
+    setFeedbackLoading(true);
+    setFeedbackLoadError(null);
+    feedbackService.list(tenant.id)
+      .then((records) => {
+        if (active) setFeedbackByTenant((previous) => ({ ...previous, [tenant.id]: records }));
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setFeedbackLoadError(error instanceof Error ? error.message : "Feedback could not be loaded.");
+        }
+      })
+      .finally(() => {
+        if (active) setFeedbackLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [tenant.id]);
 
   const appendAuditLog = (
     action: CustomizationAuditLogEntry["action"],
@@ -141,9 +208,21 @@ export const CustomizationTab: React.FC = () => {
 
   const handleSaveAllFeatures = async () => {
     try {
-      await api.platform.updateHospitalFeatures(formData.id, formData.features as any);
-    } catch {
-      // offline / local fallback
+      if (!USE_MOCK_DATA) {
+        if (isSuperAdmin) {
+          await api.platform.updateHospitalFeatures(formData.id, formData.features);
+        } else {
+          const changes: Record<string, boolean> = {};
+          for (const key of editableFeatures || []) {
+            const value = formData.features[key];
+            if (value !== undefined) changes[key] = value;
+          }
+          await api.hospitals.updateFeatures(formData.id, changes);
+        }
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save feature settings.");
+      return;
     }
 
     updateTenant({
@@ -152,7 +231,7 @@ export const CustomizationTab: React.FC = () => {
 
     appendAuditLog(
       "TOGGLE_FEATURE",
-      `Super Admin "${currentAdminName}" updated 3-tier feature governance (Hospital, Doctor, Patient) for "${formData.name}".`
+      `"${currentAdminName}" updated feature settings for "${formData.name}".`
     );
 
     setSaveSuccessMsg("✓ All layout & functionality permissions (Hospital, Doctor, Patient) saved and applied live!");
@@ -167,16 +246,13 @@ export const CustomizationTab: React.FC = () => {
       tagline: formData.tagline,
       contact: formData.contact,
       legal: formData.legal,
-      branding: {
-        ...formData.branding,
-        aboutHospitalText: formData.branding.aboutHospitalText,
-      },
     };
 
     try {
-      await api.platform.updateHospitalCustomization(formData.id, payload);
-    } catch {
-      // offline fallback
+      if (!USE_MOCK_DATA) await api.platform.updateHospitalCustomization(formData.id, payload);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save hospital information.");
+      return;
     }
 
     updateTenant(payload);
@@ -188,16 +264,13 @@ export const CustomizationTab: React.FC = () => {
   const handleSaveDoctorProfile = async () => {
     const payload = {
       doctor: formData.doctor,
-      branding: {
-        ...formData.branding,
-        aboutDocText: formData.doctor.aboutText || formData.branding.aboutDocText,
-      },
     };
 
     try {
-      await api.platform.updateHospitalCustomization(formData.id, payload);
-    } catch {
-      // offline fallback
+      if (!USE_MOCK_DATA) await api.platform.updateHospitalCustomization(formData.id, payload);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the doctor profile.");
+      return;
     }
 
     updateTenant(payload);
@@ -212,9 +285,10 @@ export const CustomizationTab: React.FC = () => {
     };
 
     try {
-      await api.platform.updateHospitalCustomization(formData.id, payload);
-    } catch {
-      // offline fallback
+      if (!USE_MOCK_DATA) await api.platform.updateHospitalCustomization(formData.id, payload);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save branding.");
+      return;
     }
 
     updateTenant(payload);
@@ -298,54 +372,63 @@ export const CustomizationTab: React.FC = () => {
     });
   };
 
-  const handleApproveFeedback = (id: string) => {
-    setFeedbackList((prev) => {
-      const next = prev.map((f) => (f.id === id ? { ...f, status: "approved" as const } : f));
-      try { localStorage.setItem("ehr_customer_feedbacks", JSON.stringify(next)); } catch { }
-      return next;
-    });
-    setSaveSuccessMsg("✓ Feedback approved and featured on hospital public showcase!");
-    setTimeout(() => setSaveSuccessMsg(null), 3500);
+  const persistFeedbackList = (next: CustomerFeedback[]): boolean => {
+    if (!USE_MOCK_DATA) return false;
+    try {
+      localStorage.setItem(getCustomerFeedbackStorageKey(tenant.id), JSON.stringify(next));
+    } catch (error) {
+      console.error("Could not save clinic feedback in this browser.", error);
+      toast.error("Could not save feedback changes in this browser.");
+      return false;
+    }
+    setFeedbackByTenant((previous) => ({ ...previous, [tenant.id]: next }));
+    return true;
   };
 
-  const handleHideFeedback = (id: string) => {
-    setFeedbackList((prev) => {
-      const next = prev.map((f) => (f.id === id ? { ...f, status: "hidden" as const } : f));
-      try { localStorage.setItem("ehr_customer_feedbacks", JSON.stringify(next)); } catch { }
-      return next;
-    });
-    setSaveSuccessMsg("✓ Feedback hidden from public listing.");
-    setTimeout(() => setSaveSuccessMsg(null), 3000);
+  const handleFeedbackStatus = async (id: string, status: "approved" | "hidden") => {
+    try {
+      if (USE_MOCK_DATA) {
+        const next = feedbackList.map((feedback) =>
+          feedback.id === id ? { ...feedback, status } : feedback,
+        );
+        if (!persistFeedbackList(next)) return;
+      } else {
+        const updated = await feedbackService.updateStatus(tenant.id, id, status);
+        setFeedbackByTenant((previous) => ({
+          ...previous,
+          [tenant.id]: (previous[tenant.id] || []).map((feedback) =>
+            feedback.id === id ? updated : feedback,
+          ),
+        }));
+      }
+      setSaveSuccessMsg(status === "approved" ? "✓ Feedback marked as reviewed." : "✓ Feedback hidden.");
+      setTimeout(() => setSaveSuccessMsg(null), 3500);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Feedback could not be updated.");
+    }
   };
 
-  const handleDeleteFeedback = (id: string) => {
-    setFeedbackList((prev) => {
-      const next = prev.filter((f) => f.id !== id);
-      try { localStorage.setItem("ehr_customer_feedbacks", JSON.stringify(next)); } catch { }
-      return next;
-    });
-    setSaveSuccessMsg("✓ Feedback permanently deleted.");
-    setTimeout(() => setSaveSuccessMsg(null), 3000);
-  };
+  const handleApproveFeedback = (id: string) => handleFeedbackStatus(id, "approved");
 
-  const handleSyncToGoogle = (feedback: CustomerFeedback) => {
-    const textToCopy = `[${feedback.rating}/5 Stars] ${feedback.topic}: ${feedback.comments}`;
-    navigator.clipboard.writeText(textToCopy);
-    const targetUrl =
-      formData.contact.googleReviewUrl ||
-      "https://search.google.com/local/writereview?placeid=ChIJN1t_tDeuEmsRUsoyG83frY4";
-    window.open(targetUrl, "_blank");
+  const handleHideFeedback = (id: string) => handleFeedbackStatus(id, "hidden");
 
-    setFeedbackList((prev) => {
-      const next = prev.map((f) =>
-        f.id === feedback.id ? { ...f, publishedToGoogle: true, status: "approved" as const } : f
-      );
-      try { localStorage.setItem("ehr_customer_feedbacks", JSON.stringify(next)); } catch { }
-      return next;
-    });
-
-    setSaveSuccessMsg("✓ Copied review to clipboard & opened Google Maps Review window!");
-    setTimeout(() => setSaveSuccessMsg(null), 4500);
+  const handleDeleteFeedback = async (id: string) => {
+    try {
+      if (USE_MOCK_DATA) {
+        const next = feedbackList.filter((feedback) => feedback.id !== id);
+        if (!persistFeedbackList(next)) return;
+      } else {
+        await feedbackService.delete(tenant.id, id);
+        setFeedbackByTenant((previous) => ({
+          ...previous,
+          [tenant.id]: (previous[tenant.id] || []).filter((feedback) => feedback.id !== id),
+        }));
+      }
+      setSaveSuccessMsg("✓ Feedback permanently deleted.");
+      setTimeout(() => setSaveSuccessMsg(null), 3000);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Feedback could not be deleted.");
+    }
   };
 
   return (
@@ -373,6 +456,7 @@ export const CustomizationTab: React.FC = () => {
           </div>
 
           {/* Quick Tenant Switcher (Simulates Multi-Hospital Environment) */}
+          {USE_MOCK_DATA ? (
           <div className="flex items-center gap-2 bg-stone-900/90 p-2 rounded-2xl border border-stone-700/80">
             <span className="text-xs text-stone-400 font-bold ml-1">Active Hospital:</span>
             <select
@@ -387,6 +471,9 @@ export const CustomizationTab: React.FC = () => {
               ))}
             </select>
           </div>
+          ) : (
+            <div className="text-xs text-emerald-200">Active partner: {tenant.name}</div>
+          )}
         </div>
       </div>
 
@@ -406,7 +493,7 @@ export const CustomizationTab: React.FC = () => {
       )}
 
       {/* ── FEATURE GOVERNANCE: SUPER ADMIN ONLY (DOCS DO NOT SEE PATIENT FEATURE CUSTOMIZATION) ── */}
-      {isSuperAdmin ? (
+      {(isSuperAdmin || (canCustomize && (editableFeatures?.length || 0) > 0)) ? (
         <div className="bg-white p-5 rounded-3xl border border-stone-200/80 shadow-xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-3">
             <div>
@@ -420,7 +507,7 @@ export const CustomizationTab: React.FC = () => {
                 </span>
               </div>
               <p className="text-stone-500 text-xs mt-0.5">
-                Enable or disable Hospital platform modules, Doctor clinical capabilities, and Patient portal visibility. Doctors have no access to alter patient portal capabilities.
+                Change the features delegated to this administrator. Super-admin-disabled features remain unavailable.
               </p>
             </div>
             <Button
@@ -441,12 +528,11 @@ export const CustomizationTab: React.FC = () => {
                 features: {
                   ...prev.features,
                   [key]: val,
-                  ...(key === "enableOnlinePayments" ? { enableCustomerPayments: val } : {}),
-                  ...(key === "enableCustomerPayments" ? { enableOnlinePayments: val } : {}),
                 },
               }));
             }}
             category="all"
+            editableFeatures={editableFeatures}
           />
         </div>
       ) : (
@@ -458,42 +544,51 @@ export const CustomizationTab: React.FC = () => {
               Feature Enablement &amp; Patient Portal Governance Policy
             </h4>
             <p className="text-xs text-stone-600 leading-relaxed">
-              Hospital platform modules, doctor clinical tools, and patient portal visibility settings are managed centrally by the <strong>Platform Super Administrator</strong>. Attending physicians cannot modify patient portal features. You may configure your clinical bio, contact sharing preferences, hospital hours, and branding below.
+              No feature controls are currently delegated to this administrator.
             </p>
           </div>
         </div>
       )}
 
       {/* ── 1. DOCTOR PROFILE & BIO ── */}
-      <DoctorProfileSection
+      {canEditSection("doctor") && <DoctorProfileSection
         formData={formData}
         setFormData={setFormData}
         onSaveDoctorProfile={handleSaveDoctorProfile}
-      />
+      />}
 
       {/* ── 2. HOSPITAL IDENTITY ── */}
-      <HospitalProfileSection
+      {canEditSection("hospital") && <HospitalProfileSection
         formData={formData}
         setFormData={setFormData}
         onSaveHospitalInfo={handleSaveHospitalInfo}
-      />
+      />}
 
       {/* ── 3. BRANDING & MEDIA ASSETS ── */}
-      <BrandingSection
+      {canEditSection("branding") && <BrandingSection
         formData={formData}
         setFormData={setFormData}
         onSaveBranding={handleSaveBranding}
-      />
+      />}
 
       {/* ── 4. CUSTOMER FEEDBACK & GOOGLE REVIEWS MODERATION ── */}
-      <FeedbackModerationSection
-        feedbackList={feedbackList}
-        onApproveFeedback={handleApproveFeedback}
-        onHideFeedback={handleHideFeedback}
-        onDeleteFeedback={handleDeleteFeedback}
-        onSyncToGoogle={handleSyncToGoogle}
-        onResetTenant={handleReset}
-      />
+      {feedbackLoading ? (
+        <p role="status" className="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-sm text-stone-700">
+          Loading private feedback…
+        </p>
+      ) : feedbackLoadError ? (
+        <p role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+          {feedbackLoadError}
+        </p>
+      ) : (
+        <FeedbackModerationSection
+          feedbackList={feedbackList}
+          onApproveFeedback={handleApproveFeedback}
+          onHideFeedback={handleHideFeedback}
+          onDeleteFeedback={handleDeleteFeedback}
+          onResetTenant={handleReset}
+        />
+      )}
 
       {/* ── 5. ADMIN SECURITY PASSCODES & AUDIT TRAIL ── */}
       <PasscodesSection

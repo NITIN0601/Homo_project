@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
-import { createPortal } from "react-dom";
+import { Modal } from "../../../shared/ui/Modal";
+import { Button } from "../../../shared/ui/Button";
 import { validateClinicalFile } from "../../../shared/utils/fileValidation";
 
 interface PrescriptionCaptureModalProps {
@@ -20,11 +21,6 @@ export const PrescriptionCaptureModal: React.FC<PrescriptionCaptureModalProps> =
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>("prescription_capture.jpg");
   const [isProcessing, setIsProcessing] = useState(false);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -137,51 +133,39 @@ export const PrescriptionCaptureModal: React.FC<PrescriptionCaptureModalProps> =
 
   if (!isOpen) return null;
 
-  const modalContent = (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden p-3 sm:p-5 md:p-6 flex items-center justify-center animate-fadeIn"
-    >
-      <div
-        className="fixed inset-0 bg-stone-900/80 backdrop-blur-md transition-opacity"
-        onClick={() => {
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={() => {
           stopCamera();
           onClose();
-        }}
-        aria-hidden="true"
-      />
-      <div
-        className="relative z-10 bg-white rounded-2xl sm:rounded-3xl card-shadow w-full max-w-lg overflow-hidden border border-stone-100 flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-3.5rem)] shadow-2xl pointer-events-auto animate-fadeInUp"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-b border-stone-100 flex items-center justify-between bg-stone-50">
-          <div className="flex items-center gap-2.5">
-            <span className="text-xl">📷</span>
-            <div>
-              <h3 className="font-extrabold text-stone-800 text-sm leading-tight">
-                Upload Doctor Prescription
-              </h3>
-              <p className="text-stone-500 text-[11px]">
-                Capture via live camera or pick screenshot from device folder
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={() => {
+      }}
+      title="Upload Doctor Prescription"
+      subtitle="Capture via live camera or pick screenshot from device folder"
+      size="md"
+      footer={
+        activeMode === "camera" && !cameraError ? (
+          <>
+            <Button type="button" variant="secondary" size="sm" onClick={() => {
               stopCamera();
-              onClose();
-            }}
-            className="w-8 h-8 rounded-full bg-stone-200/60 hover:bg-stone-200 text-stone-600 flex items-center justify-center text-sm transition-colors cursor-pointer"
-            aria-label="Close prescription modal"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* Modal Body */}
-        <div className="p-3.5 sm:p-6 overflow-y-auto overflow-x-hidden flex-1 min-h-0 custom-scrollbar overscroll-contain space-y-3 sm:space-y-4">
+              setActiveMode("choose");
+            }}>← Cancel</Button>
+            <Button type="button" variant="primary" size="sm" onClick={capturePhoto}>📸 Take Photo</Button>
+          </>
+        ) : activeMode === "preview" && previewImage ? (
+          <>
+            <Button type="button" variant="secondary" size="sm" onClick={() => {
+              setPreviewImage(null);
+              setActiveMode("choose");
+            }}>← Retake / Change</Button>
+            <Button type="button" variant="primary" size="sm" onClick={handleConfirmUpload} disabled={isProcessing}>
+              {isProcessing ? "Processing OCR…" : "Submit & Parse Prescription"}
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
+        <div className="space-y-3 sm:space-y-4">
           {/* Mode 1: Choose Camera or Folder */}
           {activeMode === "choose" && (
             <div className="space-y-4">
@@ -291,28 +275,6 @@ export const PrescriptionCaptureModal: React.FC<PrescriptionCaptureModalProps> =
                 </div>
               )}
 
-              {!cameraError && (
-                <div className="flex items-center justify-between pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopCamera();
-                      setActiveMode("choose");
-                    }}
-                    className="px-4 py-2 text-xs font-bold text-stone-600 bg-stone-100 hover:bg-stone-200 rounded-xl transition-colors cursor-pointer"
-                  >
-                    ← Cancel
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={capturePhoto}
-                    className="px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold rounded-xl shadow-lg transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
-                  >
-                    <span>📸</span> Take Photo
-                  </button>
-                </div>
-              )}
             </div>
           )}
 
@@ -340,47 +302,11 @@ export const PrescriptionCaptureModal: React.FC<PrescriptionCaptureModalProps> =
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPreviewImage(null);
-                    setActiveMode("choose");
-                  }}
-                  className="px-4 py-2.5 text-xs font-bold text-stone-600 bg-stone-100 hover:bg-stone-200 rounded-xl transition-colors cursor-pointer"
-                >
-                  ← Retake / Change
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleConfirmUpload}
-                  disabled={isProcessing}
-                  className="flex-1 py-3 bg-gradient-to-r from-emerald-800 to-emerald-600 text-white font-extrabold text-xs rounded-xl shadow-md hover:opacity-95 transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {isProcessing ? (
-                    <>
-                      <span className="animate-spin">⏳</span> Processing OCR…
-                    </>
-                  ) : (
-                    <>
-                      <span>🚀</span> Submit &amp; Parse Prescription
-                    </>
-                  )}
-                </button>
-              </div>
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
-
-  if (mounted && typeof document !== "undefined" && document.body) {
-    return createPortal(modalContent, document.body);
-  }
-
-  return modalContent;
 };
 
 export default PrescriptionCaptureModal;

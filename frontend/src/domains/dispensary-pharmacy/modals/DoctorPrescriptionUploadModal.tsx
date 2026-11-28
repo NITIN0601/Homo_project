@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import type { UserProfile, VisitSummaryRecord } from "@core/types";
 import { useTenant } from "@core/tenancy";
-import { HOSPITAL, DEFAULT_LIFESTYLE_ADVICE, DEFAULT_PRESCRIPTION_REMEDIES } from "../../../core/config";
+import { HOSPITAL, DEFAULT_LIFESTYLE_ADVICE, DEFAULT_PRESCRIPTION_REMEDIES, USE_MOCK_DATA } from "../../../core/config";
 import { formatDateShort } from "../../../shared/utils/format";
 import { Modal, Button } from "../../../shared/ui";
 
@@ -77,6 +77,7 @@ export const DoctorPrescriptionUploadModal: React.FC<DoctorPrescriptionUploadMod
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!USE_MOCK_DATA) return;
 
     const newVisit: VisitSummaryRecord = {
       id: `vis-${Date.now()}`,
@@ -125,7 +126,7 @@ export const DoctorPrescriptionUploadModal: React.FC<DoctorPrescriptionUploadMod
               Cancel
             </Button>
 
-            <Button type="submit" form="doctor-prescription-form" variant="primary">
+            <Button type="submit" form="doctor-prescription-form" variant="primary" disabled={!USE_MOCK_DATA}>
               <span>✓</span> Save &amp; Issue Doctor Prescription
             </Button>
           </div>
@@ -133,6 +134,11 @@ export const DoctorPrescriptionUploadModal: React.FC<DoctorPrescriptionUploadMod
       }
     >
       <form id="doctor-prescription-form" onSubmit={handleSubmit} className="space-y-4 text-xs">
+          {!USE_MOCK_DATA && (
+            <div role="alert" className="bg-amber-50 text-amber-900 p-3 rounded-xl">
+              Prescription creation is unavailable until patient and hospital access is configured.
+            </div>
+          )}
           {/* Patient Selection Dropdown & Visit Date */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

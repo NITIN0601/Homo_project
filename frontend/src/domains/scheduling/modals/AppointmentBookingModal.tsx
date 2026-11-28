@@ -1,14 +1,14 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import type { BookedAppointment } from "@core/types";
 import { getHospitalTimeInfo } from "../../../core/timezone";
-import { ALL_TIME_SLOTS } from "../../../core/config";
 import { Modal, Input, Select, Textarea, Button } from "../../../shared/ui";
-import { useApp } from "@app/store";
+import { useTenant } from "@core/tenancy";
+import { api } from "@app/api/apiServiceFacade";
 
 interface AppointmentBookingModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onBookAppointment: (appointment: BookedAppointment) => void;
+  onBookAppointment: (appointment: BookedAppointment) => Promise<void> | void;
 }
 
 export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = ({
@@ -16,20 +16,46 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
   onClose,
   onBookAppointment,
 }) => {
-  const { isSlotBlocked, isDateBlocked } = useApp();
-  const hospitalTime = getHospitalTimeInfo();
+  const { tenant } = useTenant();
+  const doctors = (tenant.doctors?.length ? tenant.doctors : [tenant.doctor]).filter((doctor) => doctor.id && doctor.isActive !== false);
+  const hospitalTime = getHospitalTimeInfo(tenant.hours?.timezone);
   const [firstName, setFirstName] = useState("");
   const [middleName, setMiddleName] = useState("");
   const [lastName, setLastName] = useState("");
   const [patientPhone, setPatientPhone] = useState("");
+  const [patientEmail, setPatientEmail] = useState("");
+  const [doctorId, setDoctorId] = useState(doctors.length === 1 ? doctors[0].id || "" : "");
   const [date, setDate] = useState(() => hospitalTime.todayYMD);
-  const [slot, setSlot] = useState("10:30 AM");
+  const [slot, setSlot] = useState("");
+  const [allSlots, setAllSlots] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [type, setType] = useState<"In-Person Hospital Visit" | "Online Tele-Consultation">("In-Person Hospital Visit");
   const [reason, setReason] = useState("");
   const [notes, setNotes] = useState("");
   const [nameErrors, setNameErrors] = useState<{ firstName?: string; lastName?: string }>({});
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!isOpen || !doctorId || !date) return;
+    const controller = new AbortController();
+    setChecking(true);
+    setError(null);
+    setAllSlots([]);
+    api.appointments.getAvailability(tenant.id, date, doctorId, controller.signal).then((availability) => {
+      if (controller.signal.aborted) return;
+      const slots = availability.slots.filter((candidate) =>
+        candidate.date === date && candidate.available_capacity > 0 && new Date(candidate.start_time).getTime() > Date.now(),
+      ).map((candidate) => candidate.slot);
+      setAllSlots(slots);
+      setSlot((previous) => slots.includes(previous) ? previous : slots[0] || "");
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Availability could not be loaded.");
+    }).finally(() => { if (!controller.signal.aborted) setChecking(false); });
+    return () => controller.abort();
+  }, [isOpen, tenant.id, doctorId, date]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     const errors: { firstName?: string; lastName?: string } = {};
@@ -51,7 +77,11 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
     }
     setNameErrors({});
 
-    if (!patientPhone.trim()) return;
+    const doctor = doctors.find((candidate) => candidate.id === doctorId);
+    if (!patientPhone.trim() || !patientEmail.trim() || !doctor || !allSlots.includes(slot)) {
+      setError("Enter patient contact details and select an available doctor and slot.");
+      return;
+    }
 
     const combinedName = [firstName.trim(), middleName.trim(), lastName.trim()].filter(Boolean).join(" ");
 
@@ -63,6 +93,10 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
       middleName: middleName.trim() || undefined,
       lastName: lastName.trim(),
       patientPhone: patientPhone.trim(),
+      patientEmail: patientEmail.trim().toLowerCase(),
+      hospitalId: tenant.id,
+      doctorId,
+      doctorName: doctor.name,
       date,
       slot,
       time: slot,
@@ -72,19 +106,26 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
       notes: notes.trim() || undefined,
     };
 
-    onBookAppointment(newApt);
+    setSaving(true);
+    setError(null);
+    try {
+    await onBookAppointment(newApt);
     onClose();
     // Reset form
     setFirstName("");
     setMiddleName("");
     setLastName("");
     setPatientPhone("");
+    setPatientEmail("");
     setReason("");
     setNotes("");
     setNameErrors({});
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Appointment was not saved.");
+    } finally {
+      setSaving(false);
+    }
   };
-
-  const allSlots = ALL_TIME_SLOTS;
 
   return (
     <Modal
@@ -100,6 +141,7 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
             variant="ghost"
             size="sm"
             onClick={onClose}
+            disabled={saving}
           >
             Cancel
           </Button>
@@ -108,13 +150,22 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
             form="appointment-booking-form"
             variant="primary"
             size="sm"
+            disabled={saving || checking || !doctorId || !slot}
           >
-            <span>✓</span> Confirm &amp; Book Appointment
+            <span>✓</span> {saving ? "Saving..." : "Confirm & Book Appointment"}
           </Button>
         </div>
       }
     >
       <form id="appointment-booking-form" onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 text-xs">
+        {error && <p role="alert" className="text-rose-700">{error}</p>}
+        <Select label="Assigned doctor *" value={doctorId} required
+          onChange={(event) => { setDoctorId(event.target.value); setSlot(""); }}
+          options={[{ value: "", label: "Select a physician" }, ...doctors.map((doctor) => ({
+            value: doctor.id || "", label: doctor.name,
+          }))]} />
+        <Input label="Patient email *" type="email" required value={patientEmail}
+          onChange={(event) => setPatientEmail(event.target.value)} />
         {/* Patient Name Section: First Name *, Middle Name (Optional), Last Name * */}
         <div>
           <label className="text-[10px] font-extrabold text-stone-500 uppercase tracking-wider block mb-1">
@@ -188,6 +239,7 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
           <Input
             label="Appointment Date *"
             type="date"
+            min={hospitalTime.todayYMD}
             required
             value={date}
             onChange={(e) => setDate(e.target.value)}
@@ -197,32 +249,13 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
             label="Time Slot *"
             value={slot}
             onChange={(e) => setSlot(e.target.value)}
-            options={allSlots.map((s) => {
-              const blk = isSlotBlocked(date, s);
-              return {
-                value: s,
-                label: blk ? `${s} ⛔ (Doctor OOO: ${blk.reason})` : s,
-              };
-            })}
+            required
+            disabled={checking}
+            options={[{ value: "", label: checking ? "Checking availability..." : "Select an available slot" },
+              ...allSlots.map((s) => ({ value: s, label: s }))]}
           />
         </div>
 
-        {(() => {
-          const slotBlock = isSlotBlocked(date, slot);
-          const dayBlock = isDateBlocked(date);
-          if (slotBlock || dayBlock) {
-            const blk = slotBlock || dayBlock;
-            return (
-              <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs font-bold flex items-center gap-2">
-                <span>⚠️</span>
-                <span>
-                  Notice: Doctor is marked as Out-of-Office on this slot ({blk?.reason}). Booking as Hospital Admin will schedule this appointment.
-                </span>
-              </div>
-            );
-          }
-          return null;
-        })()}
 
         <Textarea
           label="Chief Complaint / Reason for Visit *"

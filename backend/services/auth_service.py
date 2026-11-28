@@ -262,6 +262,7 @@ def authenticate_user(email: str, password: str) -> tuple[dict[str, Any], str]:
         "email": account["email"],
         "role": account["role"],
         "phone": account.get("phone", ""),
+        "hospital_id": account.get("hospital_id"),
     }
     token = generate_local_jwt(user_view)
     return user_view, token

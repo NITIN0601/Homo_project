@@ -30,6 +30,7 @@ async def send_appointment_whatsapp_notification(
     doctor_name: str | None = None,
     hospital_location: str | None = None,
     hospital_id: str | None = None,
+    appointment_status: str = "Confirmed",
 ) -> dict[str, Any]:
     """
     Dispatches automated WhatsApp confirmation for booked appointment.
@@ -44,8 +45,9 @@ async def send_appointment_whatsapp_notification(
     message_text = (
         f"🌿 *{h_name}*\n\n"
         f"Namaste {customer_name},\n"
-        f"Your appointment with *{doc_name}* is confirmed.\n\n"
-        f"📅 *Date & Time*: {appointment_time}\n"
+        + (f"Your appointment with *{doc_name}* is confirmed.\n\n" if appointment_status != "Pending"
+         else "Your slot is reserved. Reception will assign an available doctor.\n\n")
+        + f"📅 *Date & Time*: {appointment_time}\n"
         f"📍 *Location*: {hosp_loc}\n\n"
         f"• Please arrive 10 minutes prior.\n"
         f"• For assistance or reschedule, reply to this WhatsApp message or call {h_phone}."
@@ -77,9 +79,11 @@ async def send_visit_followup_and_feedback(
     """
     hospital = get_hospital(hospital_id)
     doctor = get_doctor(doctor_id, hospital.get("id"))
+    if doctor_id and not doctor:
+        return {"success": False, "status": "unavailable", "reason": "Doctor is not assigned to this hospital."}
 
     h_name = hospital.get("name", settings.HOSPITAL_NAME)
-    doc_name = doctor_name or doctor.get("name")
+    doc_name = doctor_name or (doctor or {}).get("name") or "Clinic team"
     addr_dict = hospital.get("contact", {}).get("address", {})
     addr_str = (
         f"{addr_dict.get('street', '')}, {addr_dict.get('city', '')} – {addr_dict.get('pincode', '')}"
@@ -229,20 +233,29 @@ async def send_user_invite_notification(
 
     clean_role = (role or "patient").strip().lower()
     if clean_role in ("doctor", "physician"):
-        portal_name = f"{h_name} Doctor Clinical Console"
+        portal_name = f"{h_name} Partner Team Access"
         role_title = "Doctor & Consulting Physician"
-        action_btn_text = "Activate Doctor Clinical Console →"
+        action_btn_text = "Activate Partner Account →"
         role_description = (
-            f"You have been invited to join the medical practitioner network at <strong>{h_name}</strong>. "
-            "Manage patient case taking, repertorization, clinical SOAP notes, and digital prescriptions."
+            f"You have been invited to join <strong>{h_name}</strong> as a Doctor tenant member. "
+            "Your access is limited to the permissions assigned to your tenant role."
         )
-    elif clean_role in ("admin", "super_admin"):
-        portal_name = f"{h_name} Administration Console"
+    elif clean_role in ("admin", "super_admin", "tenant_admin"):
+        portal_name = f"{h_name} Partner Admin Access"
         role_title = f"{facility_label} Administrator"
-        action_btn_text = f"Access {facility_label} Admin Portal →"
+        action_btn_text = "Activate Partner Admin Account →"
         role_description = (
-            f"You have been granted administrative privileges for <strong>{h_name}</strong>. "
-            f"Oversee {facility_label.lower()} operations, staff rosters, patient accounts, and billing reconciliation."
+            f"You have been invited to join <strong>{h_name}</strong> as a Tenant Administrator. "
+            "Your access is limited to the permissions assigned to this administrative role."
+        )
+    elif clean_role != "patient":
+        portal_name = f"{h_name} Partner Team Access"
+        role_title = clean_role.replace("_", " ").title()
+        action_btn_text = "Activate Partner Account →"
+        role_description = (
+            f"You have been invited to join <strong>{h_name}</strong> with the "
+            f"<strong>{role_title}</strong> tenant role. Access is limited to the permissions "
+            "assigned to this role by the partner administrator."
         )
     else:
         portal_name = f"{h_name} Patient Portal"
@@ -251,6 +264,17 @@ async def send_user_invite_notification(
         role_description = (
             f"You have been invited to access your secure patient portal at <strong>{h_name}</strong>. "
             "View consultation summaries, prescribed remedies, appointment bookings, and tax-exempt receipts."
+        )
+
+    if settings.USE_MOCK_DATA:
+        activation_instructions = (
+            '• <strong>Fast Google Login</strong>: If this email matches your Google account, '
+            'you can also use <em>&ldquo;Sign in with Google&rdquo;</em>.<br>'
+        )
+    else:
+        activation_instructions = (
+            "• <strong>Secure account activation</strong>: Create your password and configure an "
+            "authenticator app when prompted.<br>"
         )
 
     # Dynamic Custom Note callout block
@@ -305,7 +329,7 @@ async def send_user_invite_notification(
             </div>
 
             <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin: 20px 0 0 0;">
-              • <strong>Fast Google Login</strong>: If this email matches your Google account, you can also log in directly using <em>&ldquo;Sign in with Google&rdquo;</em>.<br>
+              {activation_instructions}
               • Need assistance? Contact reception at <strong>{h_phone}</strong> or reply to this email.
             </p>
 
@@ -375,8 +399,12 @@ async def send_user_invite_notification(
         sms_delivery["facility"] = h_name
         sms_delivery["message"] = wa_text
 
+    successful_statuses = {"sent", "mock_delivered"}
     return {
-        "success": True,
+        "success": (
+            (send_email and email_delivery.get("status") in successful_statuses)
+            or (send_sms and bool(phone) and sms_delivery.get("status") in successful_statuses)
+        ),
         "facility_name": h_name,
         "facility_type": facility_type,
         "facility_label": facility_label,

@@ -1,15 +1,35 @@
-import { apiFetch, serverFetch, USE } from "../../../core/api/client/httpClient";
-import { STORAGE_KEYS } from "../../../core/config";
-import type { BookedAppointment, BlockedCalendarDate, ContinuityPreferenceResponse } from "@core/types";
+import { apiFetch, USE } from "../../../core/api/client/httpClient";
+import type { BookedAppointment, BlockedCalendarDate, ContinuityPreferenceResponse, SchedulingAvailabilityResponse } from "@core/types";
+import { getSelectedTenantId } from "../../../core/tenancy/identity/tenantResolver";
+
+export interface BookingPolicies {
+  hospital_id: string;
+  terms: string;
+  privacy: string;
+  version: string;
+  already_accepted: boolean;
+}
+
+export interface BookingPolicyAcceptance {
+  version: string;
+  terms_accepted: boolean;
+  privacy_accepted: boolean;
+}
 
 export const schedulingService = {
   appointments: {
+    getBookingPolicies: (hospitalId: string, signal?: AbortSignal) =>
+      apiFetch<BookingPolicies>(`/hospitals/${encodeURIComponent(hospitalId)}/booking-policies`, {
+        signal, cache: "no-store",
+      }),
     getAll: async (): Promise<BookedAppointment[]> => {
-      try {
-        return await serverFetch<BookedAppointment[]>("/api/appointments");
-      } catch {
-        const raw = localStorage.getItem(STORAGE_KEYS.APPOINTMENTS);
-        return raw ? JSON.parse(raw) : [];
+      const appointments: BookedAppointment[] = [];
+      let offset = 0;
+      while (true) {
+        const page = await apiFetch<BookedAppointment[]>(`/appointments?limit=200&offset=${offset}`);
+        appointments.push(...page);
+        if (page.length < 200) return appointments;
+        offset += page.length;
       }
     },
     book: async (payload: {
@@ -32,44 +52,41 @@ export const schedulingService = {
       user_time?: string;
       user_timezone?: string;
       consultation_type?: string;
+      policy_acceptance?: BookingPolicyAcceptance;
     }) => {
-      try {
-        return await serverFetch<{
+        return apiFetch<{
           status: string;
           message: string;
           appointment: BookedAppointment;
           calendar_event?: Record<string, unknown>;
           email_delivery?: Record<string, unknown>;
-        }>("/api/book-appointment", {
+        }>("/book-appointment", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-      } catch (err) {
-        if (import.meta.env.DEV) {
-          console.warn("Direct /api/book-appointment failed, falling back to local dispatch", err);
-        }
-        return null;
-      }
     },
     save: async (appointment: BookedAppointment) => {
-      try {
-        return await serverFetch("/api/appointments", {
+        return apiFetch<BookedAppointment>("/appointments", {
           method: "POST",
           body: JSON.stringify(appointment),
         });
-      } catch {
-        return null;
-      }
     },
     updateStatus: async (id: string, status: BookedAppointment["status"]) => {
-      try {
-        return await serverFetch<BookedAppointment>(`/api/appointments/${id}/status`, {
+        return apiFetch<BookedAppointment>(`/appointments/${encodeURIComponent(id)}/status`, {
           method: "PUT",
           body: JSON.stringify({ status }),
         });
-      } catch {
-        return null;
-      }
+    },
+    assignDoctor: (id: string, doctorId: string) =>
+      apiFetch<BookedAppointment>(`/appointments/${encodeURIComponent(id)}/doctor`, {
+        method: "PUT", body: JSON.stringify({ doctor_id: doctorId }),
+      }),
+    getAssignableDoctors: (id: string) =>
+      apiFetch<SchedulingAvailabilityResponse["slots"][number]>(`/appointments/${encodeURIComponent(id)}/available-doctors`),
+    getAvailability: (hospitalId: string, date: string, doctorId?: string, signal?: AbortSignal) => {
+      const params = new URLSearchParams({ hospital_id: hospitalId, date, days: "3",
+        ...(doctorId ? { doctor_id: doctorId } : {}) });
+      return apiFetch<SchedulingAvailabilityResponse>(`/scheduling/availability?${params}`, { signal });
     },
     checkContinuityPreference: async (
       hospitalId?: string,
@@ -77,42 +94,30 @@ export const schedulingService = {
       date?: string,
       slot?: string
     ): Promise<ContinuityPreferenceResponse | null> => {
-      if (!identifier) return null;
-      try {
         const params = new URLSearchParams({
-          identifier,
+          identifier: identifier || "",
           ...(hospitalId ? { hospital_id: hospitalId } : {}),
           ...(date ? { date } : {}),
           ...(slot ? { slot } : {}),
         });
-        return await serverFetch<ContinuityPreferenceResponse>(
-          `/api/v1/scheduling/continuity-preference?${params.toString()}`
+        return apiFetch<ContinuityPreferenceResponse>(
+          `/scheduling/continuity-preference?${params.toString()}`
         );
-      } catch (err) {
-        console.warn("Continuity preference check failed:", err);
-        return null;
-      }
     },
   },
   calendar: {
-    getBlockedDates: async (): Promise<BlockedCalendarDate[]> => {
-      try {
-        return await serverFetch<BlockedCalendarDate[]>("/api/blocked-dates");
-      } catch {
-        const raw = localStorage.getItem(STORAGE_KEYS.BLOCKED_DATES);
-        return raw ? JSON.parse(raw) : [];
-      }
-    },
-    saveBlockedDates: async (dates: BlockedCalendarDate[]) => {
-      try {
-        return await serverFetch("/api/blocked-dates", {
-          method: "POST",
-          body: JSON.stringify(dates),
-        });
-      } catch {
-        return null;
-      }
-    },
+    getBlockedDates: (hospitalId = getSelectedTenantId()) =>
+      apiFetch<BlockedCalendarDate[]>(`/blocked-dates${hospitalId ? `?hospital_id=${encodeURIComponent(hospitalId)}` : ""}`),
+    saveBlockedDates: (dates: BlockedCalendarDate[]) =>
+      apiFetch<BlockedCalendarDate[]>("/blocked-dates", {
+        method: "POST", body: JSON.stringify(dates),
+      }),
+    deleteBlockedDate: (id: string) =>
+      apiFetch<BlockedCalendarDate[]>(`/blocked-dates/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    updateBlockedDate: (id: string, updates: { reason: string; type: BlockedCalendarDate["type"] }) =>
+      apiFetch<BlockedCalendarDate[]>(`/blocked-dates/${encodeURIComponent(id)}`, {
+        method: "PATCH", body: JSON.stringify(updates),
+      }),
   },
   hospitals: {
     getFeatures: async (hospitalId: string) => {

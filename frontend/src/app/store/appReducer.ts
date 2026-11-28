@@ -4,7 +4,7 @@ import type {
   Page,
   BlockedCalendarDate,
 } from "@core/types";
-import { STORAGE_KEYS } from "../../core/config";
+import { STORAGE_KEYS, USE_MOCK_DATA } from "../../core/config";
 import { MOCK_VISIT_SUMMARIES as DEMO_VISIT_SUMMARIES } from "../../mocks";
 import { syncUrlWithState } from "../router/routeParser";
 
@@ -175,9 +175,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       } catch {
         // ignore
       }
-      const targetPage: Page = action.payload.role === "admin"
-        ? "admin-dashboard"
-        : (state.activePage === "admin-dashboard" ? "home" : state.activePage);
+      const targetPage: Page = action.payload.role === "super_admin"
+        ? "super-admin-dashboard"
+        : action.payload.role === "admin"
+          ? "admin-dashboard"
+          : (state.activePage === "admin-dashboard" || state.activePage === "super-admin-dashboard" ? "home" : state.activePage);
 
       if (typeof window !== "undefined") {
         syncUrlWithState(targetPage, state.adminTab);
@@ -313,7 +315,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       } catch {}
       return {
         ...state,
-        visitSummaries: { ...DEMO_VISIT_SUMMARIES, ...action.payload },
+        visitSummaries: USE_MOCK_DATA ? { ...DEMO_VISIT_SUMMARIES, ...action.payload } : action.payload,
       };
     }
 

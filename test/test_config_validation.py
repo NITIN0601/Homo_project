@@ -21,6 +21,69 @@ class TestConfigValidation(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             s.validate_production()
 
+    def test_production_valid_configuration_is_accepted(self):
+        s = Settings()
+        s.APP_ENV = "production"
+        s.IS_PRODUCTION = True
+        s.JWT_SECRET = "synthetic-production-secret-" + "x" * 40
+        s.SUPABASE_ANON_KEY = "synthetic-anon-key"
+        s.SUPABASE_SERVICE_KEY = "synthetic-service-key"
+        s.POSTGRES_PASSWORD = "synthetic-production-password-" + "x" * 24
+        s.CLINICAL_WATERMARK_SECRET = "synthetic-watermark-secret"
+        s.AUTHORIZED_ADMIN_EMAILS = ["admin@clinic.test"]
+        s.CORS_ORIGINS = ["https://ehr.example.test"]
+        s.USE_MOCK_DATA = False
+        s.RATE_LIMIT_STORAGE_URI = "redis://redis.example.test:6379/0"
+
+        s.validate_production()
+
+    def test_production_weak_database_password_is_rejected(self):
+        s = Settings()
+        s.IS_PRODUCTION = True
+        s.JWT_SECRET = "synthetic-production-secret-" + "x" * 40
+        s.SUPABASE_ANON_KEY = "synthetic-anon-key"
+        s.SUPABASE_SERVICE_KEY = "synthetic-service-key"
+        s.POSTGRES_PASSWORD = "weak"
+        s.CLINICAL_WATERMARK_SECRET = "synthetic-watermark-secret"
+        s.AUTHORIZED_ADMIN_EMAILS = ["admin@clinic.test"]
+        s.CORS_ORIGINS = ["https://ehr.example.test"]
+        s.USE_MOCK_DATA = False
+
+        with self.assertRaisesRegex(RuntimeError, "POSTGRES_PASSWORD"):
+            s.validate_production()
+
+    def test_production_requires_shared_redis_rate_limit_storage(self):
+        s = Settings()
+        s.IS_PRODUCTION = True
+        s.JWT_SECRET = "synthetic-production-secret-" + "x" * 40
+        s.SUPABASE_ANON_KEY = "synthetic-anon-key"
+        s.SUPABASE_SERVICE_KEY = "synthetic-service-key"
+        s.POSTGRES_PASSWORD = "synthetic-production-password-" + "x" * 24
+        s.CLINICAL_WATERMARK_SECRET = "synthetic-watermark-secret"
+        s.AUTHORIZED_ADMIN_EMAILS = ["admin@clinic.test"]
+        s.CORS_ORIGINS = ["https://ehr.example.test"]
+        s.USE_MOCK_DATA = False
+        s.RATE_LIMIT_STORAGE_URI = "memory://"
+
+        with self.assertRaisesRegex(RuntimeError, "shared Redis"):
+            s.validate_production()
+
+    def test_production_requires_explicit_admin_allowlist(self):
+        s = Settings()
+        s.IS_PRODUCTION = True
+        s.AUTHORIZED_ADMIN_EMAILS = []
+        with self.assertRaisesRegex(RuntimeError, "AUTHORIZED_ADMIN_EMAILS"):
+            s.validate_production()
+
+    def test_production_empty_jwt_is_rejected(self):
+        s = Settings()
+        s.APP_ENV = "production"
+        s.IS_PRODUCTION = True
+        s.JWT_SECRET = ""
+
+        with self.assertRaisesRegex(RuntimeError, "JWT_SECRET"):
+            s.validate_production()
+
     def test_development_mode_bypasses_strict_validation(self):
         s = Settings()
         s.APP_ENV = "development"

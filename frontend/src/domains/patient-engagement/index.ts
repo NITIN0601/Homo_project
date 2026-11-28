@@ -1,6 +1,7 @@
 export * from "./model/feedback";
 export * from "./model/engagementTypes";
 export * from "./api/communicationService";
+export * from "./api/feedbackService";
 export * from "./components/FeedbackModerationSection";
 export * from "./components/ChatbotWidget";
 export * from "./components/CookieConsentBanner";
@@ -8,6 +9,3 @@ export * from "./modals/EditPatientProfileModal";
 export * from "./modals/TermsPrivacyModal";
 export * from "./pages/PatientFeedbackTab";
 export * from "./pages/HomePage";
-export * from "./pages/AboutPage";
-export * from "./pages/TermsPage";
-export * from "./pages/PrivacyPolicyPage";

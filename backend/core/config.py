@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -40,6 +41,7 @@ class Settings:
     SUPABASE_SERVICE_KEY: str = os.getenv(
         "SUPABASE_SERVICE_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e30.dummy_service"
     )
+    POSTGRES_PASSWORD: str = os.getenv("POSTGRES_PASSWORD", "")
 
     # Authentication & Security
     JWT_SECRET: str = os.getenv("JWT_SECRET", "ehr-platform-jwt-secret-key-2026-secure-auth")
@@ -73,10 +75,7 @@ class Settings:
     # Authorized Admin Emails (Comma-separated in env, converted to list of lowercase strings)
     AUTHORIZED_ADMIN_EMAILS: list[str] = [
         email.strip().lower()
-        for email in os.getenv(
-            "AUTHORIZED_ADMIN_EMAILS",
-            "superadmin@example.com,admin@example.com,admin@agastyahomoeo.com,doctor@agastyahomoeo.com",
-        ).split(",")
+        for email in os.getenv("AUTHORIZED_ADMIN_EMAILS", "").split(",")
         if email.strip()
     ]
 
@@ -100,10 +99,12 @@ class Settings:
     RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "Healthcare Hospital <onboarding@resend.dev>")
     GOOGLE_CALENDAR_ID: str = os.getenv("GOOGLE_CALENDAR_ID", "en.indian#holiday@group.v.calendar.google.com")
     GOOGLE_APPLICATION_CREDENTIALS: str = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "backend/credentials.json")
+    GOOGLE_PLACES_API_KEY: str = os.getenv("GOOGLE_PLACES_API_KEY", "")
     TYPESAFE_API_KEY: str = os.getenv("TYPESAFE_API_KEY", "")
     CLINICAL_WATERMARK_SECRET: str = os.getenv(
         "CLINICAL_WATERMARK_SECRET", "replace_with_a_secure_random_64_char_hex_secret_here"
     )
+    MFA_ENCRYPTION_KEY: str = os.getenv("MFA_ENCRYPTION_KEY", "")
 
     # Voice Studio / Transcription
     VOICESTUDIO_URL: str = os.getenv("VOICESTUDIO_URL", "http://127.0.0.1:3900/v1/audio/transcriptions")
@@ -111,15 +112,25 @@ class Settings:
     # WhatsApp / Communications
     WHATSAPP_BUSINESS_PHONE: str = os.getenv("WHATSAPP_BUSINESS_PHONE", "")
     WHATSAPP_API_TOKEN: str = os.getenv("WHATSAPP_API_TOKEN", "")
-    WHATSAPP_PHONE_ID: str = os.getenv("WHATSAPP_PHONE_ID", "100609346426085")
+    WHATSAPP_PHONE_ID: str = os.getenv("WHATSAPP_PHONE_ID", "")
 
     # Rate Limiting
     RATE_LIMIT_AUTH: str = os.getenv("RATE_LIMIT_AUTH", "5/minute")
     RATE_LIMIT_AI: str = os.getenv("RATE_LIMIT_AI", "10/minute")
     RATE_LIMIT_UPLOAD: str = os.getenv("RATE_LIMIT_UPLOAD", "20/minute")
+    RATE_LIMIT_STORAGE_URI: str = os.getenv("RATE_LIMIT_STORAGE_URI", "memory://")
 
     def __init__(self):
-        _insecure_patterns = ["agastya-local", "dummy", "super-secret", "example", "changeme", "ehr-platform"]
+        _insecure_patterns = [
+            "agastya-local",
+            "dummy",
+            "super-secret",
+            "example",
+            "changeme",
+            "ehr-platform",
+            "replace-with",
+            "replace_with",
+        ]
         if self.IS_PRODUCTION and (
             not self.JWT_SECRET or len(self.JWT_SECRET) < 32 or any(p in self.JWT_SECRET.lower() for p in _insecure_patterns)
         ):
@@ -133,17 +144,50 @@ class Settings:
         if not self.IS_PRODUCTION:
             return
         errors: list[str] = []
-        _weak_jwt = ["agastya-local", "dummy", "super-secret", "example", "changeme", "ehr-platform", ""]
-        if any(p in self.JWT_SECRET.lower() for p in _weak_jwt) or len(self.JWT_SECRET) < 32:
+        _weak_jwt = (
+            "agastya-local",
+            "dummy",
+            "super-secret",
+            "example",
+            "changeme",
+            "ehr-platform",
+            "replace-with",
+            "replace_with",
+        )
+        if not self.JWT_SECRET or len(self.JWT_SECRET) < 32 or any(
+            pattern in self.JWT_SECRET.lower() for pattern in _weak_jwt
+        ):
             errors.append("JWT_SECRET is missing or uses a weak/default value (<32 chars)")
-        if not self.SUPABASE_ANON_KEY or "dummy" in self.SUPABASE_ANON_KEY:
+        if not self.SUPABASE_ANON_KEY or any(
+            marker in self.SUPABASE_ANON_KEY.lower() for marker in ("dummy", "replace-with", "replace_with")
+        ):
             errors.append("SUPABASE_ANON_KEY is missing or uses a placeholder value")
+        if not self.SUPABASE_SERVICE_KEY or any(
+            marker in self.SUPABASE_SERVICE_KEY.lower() for marker in ("dummy", "replace-with", "replace_with")
+        ):
+            errors.append("SUPABASE_SERVICE_KEY is missing or uses a placeholder value")
+        if len(self.POSTGRES_PASSWORD) < 32 or any(
+            marker in self.POSTGRES_PASSWORD.lower() for marker in ("example", "changeme", "replace-with", "replace_with")
+        ):
+            errors.append("POSTGRES_PASSWORD must be a strong, non-placeholder value of at least 32 characters")
         if not self.CLINICAL_WATERMARK_SECRET or "replace_with" in self.CLINICAL_WATERMARK_SECRET.lower():
             errors.append("CLINICAL_WATERMARK_SECRET is missing or uses a placeholder value")
+        try:
+            Fernet(self.MFA_ENCRYPTION_KEY.encode("ascii"))
+        except (ValueError, UnicodeEncodeError):
+            errors.append("MFA_ENCRYPTION_KEY must be a valid Fernet key")
         if not self.AUTHORIZED_ADMIN_EMAILS:
             errors.append("AUTHORIZED_ADMIN_EMAILS must have at least one entry")
+        if all(email.endswith(("@example.com", "@example.test")) for email in self.AUTHORIZED_ADMIN_EMAILS):
+            errors.append("AUTHORIZED_ADMIN_EMAILS must not contain only example addresses")
+        if not self.CORS_ORIGINS or any(
+            origin == "*" or not origin.lower().startswith("https://") for origin in self.CORS_ORIGINS
+        ):
+            errors.append("CORS_ORIGINS must contain only explicit HTTPS origins in production")
         if self.USE_MOCK_DATA:
             errors.append("USE_MOCK_DATA must be false in production")
+        if not self.RATE_LIMIT_STORAGE_URI.startswith(("redis://", "rediss://")):
+            errors.append("RATE_LIMIT_STORAGE_URI must use shared Redis storage in production")
         if errors:
             raise RuntimeError("Production config validation failed:\n" + "\n".join(f"  • {e}" for e in errors))
 

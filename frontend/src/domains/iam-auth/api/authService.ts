@@ -3,6 +3,16 @@ import { STORAGE_KEYS, MOCK_TOKENS } from "../../../core/config";
 import { tokenStorage } from "../../../core/security/tokenStorage";
 import type { UserProfile } from "@core/types";
 
+export interface AuthResponse {
+  status: string;
+  token?: string;
+  challenge_token?: string;
+  mfa_setup_token?: string;
+  authenticator_secret?: string;
+  authenticator_uri?: string;
+  profile: UserProfile;
+}
+
 /**
  * Strips clinical PHI fields from profile before persisting to localStorage (HIPAA compliance)
  */
@@ -22,21 +32,38 @@ function persistAuthSession(token: string, profile: UserProfile): void {
 }
 
 export const authService = {
-  login: async (email: string, pass: string): Promise<{ token: string; profile: UserProfile }> => {
+  login: async (email: string, pass: string, hospitalId?: string): Promise<AuthResponse> => {
     if (USE) {
-      const res = await apiFetch<{ status: string; token: string; profile: UserProfile }>("/auth/login", {
+      const res = await apiFetch<AuthResponse>("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email: email.trim().toLowerCase(), password: pass }),
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password: pass,
+          hospital_id: hospitalId,
+        }),
       });
       if (res.token) {
         persistAuthSession(res.token, res.profile);
       }
       return res;
     }
-    return { token: MOCK_TOKENS.DEMO_JWT, profile: {} as UserProfile };
+    return { status: "success", token: MOCK_TOKENS.DEMO_JWT, profile: {} as UserProfile };
   },
 
-  register: async (userData: { name: string; first_name?: string; middle_name?: string; last_name?: string; email: string; password: string; role?: string; phone?: string }): Promise<{ token: string; profile: UserProfile }> => {
+  verifyMfa: async (challengeToken: string, code: string): Promise<AuthResponse> => {
+    const res = await apiFetch<AuthResponse>("/auth/mfa/verify", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+      skipAuth: true,
+      headers: { Authorization: `Bearer ${challengeToken}` },
+    });
+    if (res.token) {
+      persistAuthSession(res.token, res.profile);
+    }
+    return res;
+  },
+
+  register: async (userData: { name: string; first_name?: string; middle_name?: string; last_name?: string; email: string; password: string; role?: string; phone?: string; hospital_id?: string }): Promise<{ token: string; profile: UserProfile }> => {
     if (USE) {
       const res = await apiFetch<{ status: string; token: string; profile: UserProfile }>("/auth/register", {
         method: "POST",
@@ -60,19 +87,20 @@ export const authService = {
     email: string;
     role?: string;
     hospital_id?: string;
+    role_id?: string;
     phone?: string;
     custom_message?: string;
     send_email?: boolean;
     send_sms?: boolean;
-  }): Promise<{ status: string; invite_url: string; message?: string; delivery?: any }> => {
+  }): Promise<{ status: string; invite_url: string | null; message?: string; delivery?: unknown }> => {
     return apiFetch("/auth/invite", {
       method: "POST",
       body: JSON.stringify(data),
     });
   },
 
-  acceptInvite: async (token: string, password: string): Promise<{ token: string; profile: UserProfile }> => {
-    const res = await apiFetch<{ status: string; token: string; profile: UserProfile }>("/auth/accept-invite", {
+  acceptInvite: async (token: string, password: string): Promise<AuthResponse> => {
+    const res = await apiFetch<AuthResponse>("/auth/accept-invite", {
       method: "POST",
       body: JSON.stringify({ token, password }),
     });
@@ -148,13 +176,17 @@ export const authService = {
     return null;
   },
 
-  logout: (): void => {
+  logout: async (): Promise<void> => {
+    const revocation = USE && tokenStorage.getToken()
+      ? apiFetch("/auth/logout", { method: "POST" })
+      : null;
     tokenStorage.clearToken();
     if (typeof localStorage !== "undefined") {
       try {
         localStorage.removeItem(STORAGE_KEYS.AUTH_PROFILE);
       } catch {}
     }
+    if (revocation) await revocation;
   },
 };
 

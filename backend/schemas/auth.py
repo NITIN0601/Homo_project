@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 class LoginRequest(BaseModel):
     email: str = Field(..., example="user@example.com")
     password: str = Field(..., example="SecurePassword123!")
+    hospital_id: str | None = Field(default=None, example="clinic-a")
 
 
 class RegisterRequest(BaseModel):
@@ -44,6 +45,7 @@ class InviteUserRequest(BaseModel):
     email: str = Field(..., example="doctor@hospital.org")
     role: str = Field(default="patient", description="'patient', 'admin', or 'doctor'")
     hospital_id: str = Field(default="default", example="default")
+    role_id: str | None = Field(default=None, example="role-id")
     phone: str | None = Field(default=None, example="+1234567890")
     send_notification: bool = Field(default=True, description="Send automated invite email")
     send_email: bool = Field(default=True, description="Send automated invite email")
@@ -57,7 +59,11 @@ class InviteUserRequest(BaseModel):
 
 class VerifyInviteRequest(BaseModel):
     token: str = Field(..., example="inv_abc123456")
-    password: str = Field(..., min_length=6, example="NewPassword123!")
+    password: str = Field(..., min_length=8, example="NewPassword123!")
+
+
+class VerifyMfaRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class AcceptGoogleInviteRequest(BaseModel):

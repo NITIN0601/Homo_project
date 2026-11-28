@@ -155,6 +155,18 @@ describe("AppContext State Machine & Reducer Regression Suite", () => {
   });
 
   describe("LOGIN action", () => {
+    it("routes super administrators to their dashboard", () => {
+      const user: AuthUser = {
+        id: "super-1",
+        name: "Platform Admin",
+        email: "platform@example.com",
+        role: "super_admin",
+      };
+
+      expect(appReducer(baseState, { type: "LOGIN", payload: user }).activePage)
+        .toBe("super-admin-dashboard");
+    });
+
     it("authenticates admin user and directs to admin-dashboard", () => {
       const adminUser: AuthUser = {
         id: "usr-admin-001",
@@ -211,6 +223,20 @@ describe("AppContext State Machine & Reducer Regression Suite", () => {
       );
 
       expect(nextState.activePage).toBe("home");
+    });
+
+    it("prevents a patient from remaining on the super administrator dashboard", () => {
+      const user: AuthUser = {
+        id: "patient-1",
+        name: "Patient",
+        email: "patient@example.com",
+        role: "patient",
+      };
+
+      expect(appReducer(
+        { ...baseState, activePage: "super-admin-dashboard" },
+        { type: "LOGIN", payload: user },
+      ).activePage).toBe("home");
     });
   });
 

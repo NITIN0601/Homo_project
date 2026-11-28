@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from "react";
-import { createPortal } from "react-dom";
+import { Modal } from "../../../../shared/ui/Modal";
 import type { UserProfile, HomeopathicRemedySuggestion } from "@core/types";
-import { useApp } from "@app/store";
+import { useClinical } from "@app/store";
 import { useToast } from "@shared/ui";
 import { MOCK_ACCOUNTS } from "../../../../mocks";
 import { VOICE_STUDIO, WHATSAPP, USE_MOCK_DATA } from "../../../../core/config";
@@ -39,13 +39,8 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { state, addVisitSummary } = useApp();
+  const { visitSummaries, addVisitSummary } = useClinical();
   const toast = useToast();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const registeredPatients = useMemo(() => {
     const map = new Map<string, UserProfile>();
@@ -55,7 +50,7 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
         .filter((p) => p.role === "patient")
         .forEach((p) => map.set(p.id, p));
     }
-    Object.entries(state.visitSummaries).forEach(([pid, file]) => {
+    Object.entries(visitSummaries).forEach(([pid, file]) => {
       if (!map.has(pid)) {
         map.set(pid, {
           id: pid,
@@ -71,7 +66,7 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
       map.set(patient.id, patient);
     }
     return Array.from(map.values());
-  }, [state.visitSummaries, patient]);
+  }, [visitSummaries, patient]);
 
   const [selectedPatientId, setSelectedPatientId] = useState<string>(patient?.id || "usr-001");
 
@@ -277,8 +272,8 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
       setEditDoctorNotes(structuredDraft.clinicalNotesDoctorOnly);
 
       setStep("review");
-    } catch {
-      toast.error("VoiceStudio processing failed. Re-dictating consultation.");
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : "VoiceStudio processing failed. Please try again.");
       setStep("record");
     }
   };
@@ -347,6 +342,10 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
   };
 
   const handleDoctorApprove = () => {
+    if (!USE_MOCK_DATA) {
+      toast.error("Recording clinical visits is unavailable until patient and hospital access is configured.");
+      return;
+    }
     if (!draft) return;
 
     const finalApprovedDraft: StructuredConsultationDraft = {
@@ -404,81 +403,64 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
 
   if (!isOpen) return null;
 
-  const modalContent = (
-    <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden p-3 sm:p-5 md:p-6 flex items-center justify-center bg-black/60 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-white rounded-2xl sm:rounded-3xl max-w-4xl w-full shadow-2xl border border-stone-200 overflow-hidden flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-3.5rem)]">
-        {/* Header Bar */}
-        <div className="px-4 py-3 sm:px-6 sm:py-4 bg-stone-900 text-white flex flex-wrap items-center justify-between gap-3 border-b border-stone-800">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-purple-600/30 border border-purple-500/50 flex items-center justify-center text-lg sm:text-xl shadow-inner">
-              🎙️
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h2 className="text-sm sm:text-base font-black tracking-tight">VoiceStudio AI Clinical Scribe</h2>
-                <span className="text-[9px] sm:text-[10px] font-mono bg-purple-500/30 text-purple-200 border border-purple-400/40 px-2 py-0.5 rounded-full font-bold">
-                  v3.4 Multilingual Scribe
-                </span>
-              </div>
-              <p className="text-stone-400 text-[10px] sm:text-[11px] truncate max-w-xs sm:max-w-md">
-                Doctor dictation into Classical Homeopathy schema with privacy guards
-              </p>
-            </div>
-          </div>
-
-          {/* Patient Target Selector */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-stone-800 px-2.5 py-1.5 rounded-xl border border-stone-700 text-xs">
-              <span className="text-stone-400 text-[10px] font-bold">Patient:</span>
+  return (
+    <>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title="VoiceStudio AI Clinical Scribe"
+      subtitle="Doctor dictation into Classical Homeopathy schema with privacy guards"
+      size="xl"
+      headerActions={
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border border-stone-200">
+              <span className="text-stone-500 text-[10px] font-bold">Patient:</span>
               <select
                 value={selectedPatientId}
                 onChange={(e) => setSelectedPatientId(e.target.value)}
-                className="bg-transparent text-white font-bold text-xs outline-none cursor-pointer max-w-[140px] truncate"
+                aria-label="VoiceStudio patient"
+                className="bg-transparent text-stone-800 font-bold text-xs outline-none cursor-pointer max-w-[140px] truncate"
               >
                 {registeredPatients.map((p) => (
-                  <option key={p.id} value={p.id} className="bg-stone-900 text-white">
+                  <option key={p.id} value={p.id}>
                     {p.name} ({p.id})
                   </option>
                 ))}
               </select>
             </div>
 
-            <button
-              onClick={onClose}
-              className="text-stone-400 hover:text-white text-base px-2 py-1 rounded cursor-pointer"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
-
-        {/* Subheader: Provider Indicator & Engine Tools */}
-        <div className="px-4 py-2 sm:px-6 bg-stone-950 text-white border-b border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-bold text-stone-400">LLM Engine:</span>
-            <span className="text-[10px] bg-purple-950 text-purple-300 border border-purple-800 px-2 py-0.5 rounded-lg font-mono font-bold flex items-center gap-1">
+            <span className="text-[10px] text-stone-500 font-bold">LLM Engine:</span>
+            <span className="text-[10px] bg-purple-50 text-purple-900 border border-purple-200 px-2 py-0.5 rounded-lg font-mono font-bold flex flex-wrap items-center gap-1 break-all">
               <span>🧠</span> {modelProviderManager.getProvider(activeProviderId)?.name} ({activeModelId})
             </span>
-          </div>
-
-          <div className="flex items-center gap-2">
             <button
               onClick={handleRunEvaluationHarness}
-              className="text-[10px] text-purple-300 hover:text-purple-100 font-bold px-2 py-1 rounded-lg bg-purple-950/60 border border-purple-800 hover:bg-purple-900/60 transition-colors cursor-pointer flex items-center gap-1"
+              className="text-[10px] text-purple-900 font-bold px-2 py-1 rounded-lg bg-purple-50 border border-purple-200 hover:bg-purple-100 transition-colors cursor-pointer flex items-center gap-1"
             >
               <span>🔬</span> Evals Harness
             </button>
             <button
               onClick={() => setShowProviderModal(true)}
-              className="text-[10px] text-stone-300 hover:text-white font-bold px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer flex items-center gap-1"
+              className="text-[10px] text-stone-700 font-bold px-2 py-1 rounded-lg bg-white border border-stone-200 hover:bg-stone-100 transition-colors cursor-pointer flex items-center gap-1"
             >
               <span>⚙️</span> Keys &amp; Settings
             </button>
-          </div>
         </div>
+      }
+      footer={showHarnessDrawer ? (
+        <div className="w-full">
+          <VoiceStudioEvaluationDrawer
+            isOpen
+            onClose={() => setShowHarnessDrawer(false)}
+            isHarnessRunning={isHarnessRunning}
+            harnessReport={harnessReport}
+          />
+        </div>
+      ) : undefined}
+    >
 
         {/* Content Body */}
-        <div className="p-6 overflow-y-auto overflow-x-hidden space-y-6 flex-1 min-h-0 custom-scrollbar overscroll-contain text-stone-800">
+        <div className="space-y-6 text-stone-800">
           {step === "record" && (
             <VoiceStudioRecordStep
               isExplicitMode={isExplicitMode}
@@ -571,14 +553,7 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
           )}
         </div>
 
-        {/* Evaluation Drawer */}
-        <VoiceStudioEvaluationDrawer
-          isOpen={showHarnessDrawer}
-          onClose={() => setShowHarnessDrawer(false)}
-          isHarnessRunning={isHarnessRunning}
-          harnessReport={harnessReport}
-        />
-
+    </Modal>
         {/* Provider Keys & Config Modal */}
         <VoiceStudioProviderModal
           isOpen={showProviderModal}
@@ -598,15 +573,8 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
           setCustomModelInputs={setCustomModelInputs}
           handleAddCustomModel={handleAddCustomModel}
         />
-      </div>
-    </div>
+    </>
   );
-
-  if (mounted && typeof document !== "undefined" && document.body) {
-    return createPortal(modalContent, document.body);
-  }
-
-  return modalContent;
 };
 
 export default AdminVoiceStudioModal;

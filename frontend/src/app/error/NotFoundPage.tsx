@@ -1,8 +1,8 @@
 import React from "react";
-import { useApp } from "@app/store";
+import { useNavigation } from "@app/store";
 
 export const NotFoundPage: React.FC = () => {
-  const { navigateTo } = useApp();
+  const { navigateTo } = useNavigation();
 
   return (
     <div className="max-w-2xl mx-auto py-12 text-center space-y-6" style={{ animation: "fadeInUp 0.4s ease both" }}>

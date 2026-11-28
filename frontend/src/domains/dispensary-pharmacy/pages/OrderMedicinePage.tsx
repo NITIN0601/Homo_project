@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { useApp, MEDICINE_CATALOGUE } from "@app/store";
+import { useAuth, useCart, useClinical, useNavigation, MEDICINE_CATALOGUE } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import { Button } from "../../../shared/ui";
 import { HOSPITAL, REMEDY_CATEGORIES, THEME_GRADIENTS } from "../../../core/config";
@@ -8,8 +8,8 @@ import type { Medicine } from "@core/types";
 
 // ─── Prescribed Medicine Card ─────────────────────────────────────────────────
 const PrescribedCard: React.FC<{ medicine: Medicine }> = ({ medicine }) => {
-  const { addToCart, state } = useApp();
-  const inCart = state.cart.some((c) => c.medicine.id === medicine.id);
+  const { addToCart, cart } = useCart();
+  const inCart = cart.some((c) => c.medicine.id === medicine.id);
 
   const colors = REMEDY_CATEGORIES[medicine.category] ?? REMEDY_CATEGORIES.combination;
 
@@ -70,8 +70,9 @@ const PrescribedCard: React.FC<{ medicine: Medicine }> = ({ medicine }) => {
 
 // ─── Order Medicine Page ──────────────────────────────────────────────────────
 const OrderMedicinePage: React.FC = () => {
-  const { state, navigateTo } = useApp();
-  const { authUser } = state;
+  const { authUser } = useAuth();
+  const { visitSummaries } = useClinical();
+  const { navigateTo } = useNavigation();
   const { tenant } = useTenant();
 
   // Show medicines prescribed to this patient (from catalogue assignment OR recent clinical visits)
@@ -79,7 +80,7 @@ const OrderMedicinePage: React.FC = () => {
     if (!authUser) return [];
     
     // Extract remedy IDs prescribed across all visits in their medical file
-    const medFile = state.visitSummaries[authUser.id];
+    const medFile = visitSummaries[authUser.id];
     const visitMedicineIds = new Set<string>();
     if (medFile?.visits) {
       for (const v of medFile.visits) {
@@ -94,14 +95,14 @@ const OrderMedicinePage: React.FC = () => {
     return MEDICINE_CATALOGUE.filter(
       (m) => m.prescribedToPatientIds?.includes(authUser.id) || visitMedicineIds.has(m.id)
     );
-  }, [authUser, state.visitSummaries]);
+  }, [authUser, visitSummaries]);
 
   // All medications from their latest visit summary
   const latestVisit = useMemo(() => {
     if (!authUser) return null;
-    const medFile = state.visitSummaries[authUser.id];
+    const medFile = visitSummaries[authUser.id];
     return medFile?.visits?.[0] ?? null;
-  }, [authUser, state.visitSummaries]);
+  }, [authUser, visitSummaries]);
 
   // If this hospital tenant does not enable eCommerce / medicine delivery
   if (!tenant.features.enableECommerce) {

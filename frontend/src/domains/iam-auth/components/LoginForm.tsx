@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { DEMO_CREDENTIALS, THEME_GRADIENTS } from "../../../core/config";
+import { DEMO_CREDENTIALS, THEME_GRADIENTS, USE_MOCK_DATA } from "../../../core/config";
 import { validateEmail } from "../../../shared/utils/validation";
 
 interface LoginFormProps {
@@ -55,7 +55,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
       )}
 
       {/* 1-Click Demo Quick Sign-In */}
-      <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-[11px] space-y-2">
+      {USE_MOCK_DATA && <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-[11px] space-y-2">
         <div className="flex items-center justify-between">
           <span className="font-extrabold text-emerald-950 flex items-center gap-1">
             <span>⚡</span> Simulate Login
@@ -93,7 +93,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
         <p className="text-[10px] text-stone-500 text-center font-mono">
           {DEMO_CREDENTIALS.HINT}
         </p>
-      </div>
+      </div>}
 
       <div>
         <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500">Email Address</label>

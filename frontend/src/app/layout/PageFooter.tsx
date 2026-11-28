@@ -1,5 +1,5 @@
 import React from "react";
-import { useApp } from "../store/AppContext";
+import { useAuth, useNavigation, useScheduling } from "../store";
 import { useTenant } from "../../core/tenancy/branding/ThemeProvider";
 import { useHospital } from "../../core/tenancy/context/useHospital";
 import { HOSPITAL } from "../../core/config";
@@ -11,10 +11,11 @@ import { HOSPITAL } from "../../core/config";
 const CURRENT_YEAR = new Date().getFullYear();
 
 const PageFooter: React.FC = () => {
-  const { state, navigateTo, sessionHours } = useApp();
+  const { authUser } = useAuth();
+  const { activePage, navigateTo } = useNavigation();
+  const { sessionHours } = useScheduling();
   const { tenant } = useTenant();
   const hospital = useHospital();
-  const { activePage, authUser } = state;
 
   const doctorTitle = tenant?.doctor?.title || hospital.doctor?.title || HOSPITAL.DOCTOR_TITLE;
   const logoUrl = tenant?.branding?.logoUrl || hospital.logoUrl || HOSPITAL.LOGO_PATH;
@@ -48,11 +49,7 @@ const PageFooter: React.FC = () => {
             <span className="text-stone-500 font-normal hidden sm:inline">· Multi-Tenant Hospital Infrastructure</span>
           </div>
           <div className="flex items-center gap-3 text-[11px] text-stone-400">
-            <span>HIPAA &amp; DPDP Compliant</span>
-            <span>·</span>
-            <span>Audit Trail SSOT</span>
-            <span>·</span>
-            <span>v2.4 Platform Fleet</span>
+            <span>Partner administration</span>
           </div>
         </div>
       </footer>

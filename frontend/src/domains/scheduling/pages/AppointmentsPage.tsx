@@ -1,5 +1,5 @@
-import React, { useState, useCallback, useEffect, useMemo } from "react";
-import { useApp } from "@app/store";
+import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useAuth, useScheduling } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import { CalendarPicker } from "../components/CalendarPicker";
 import { Button, Badge, Card, Textarea } from "../../../shared/ui";
@@ -40,10 +40,11 @@ import {
   PatientDetailsCard,
 } from "../components";
 import { DashboardErrorBoundary } from "../../../app/error/DashboardErrorBoundary";
+import { BookingPolicies } from "../components/BookingPolicies";
+import type { BookingPolicyAcceptance } from "../api/schedulingService";
 
 // ─── Time slots (Imported from Central Config SSOT) ──────────────────────────
 export { MORNING_SLOTS, EVENING_SLOTS, ALL_TIME_SLOTS };
-const TIME_SLOTS: readonly string[] = ALL_TIME_SLOTS;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 export function toISO(date: string, time: string, timezone: string = "Asia/Kolkata"): string {
@@ -89,7 +90,7 @@ function validate(
   const phoneVal = validatePhone(v.phone);
   if (!phoneVal.isValid) e.phone = phoneVal.error;
   if (!v.selectedDate) e.selectedDate = VALIDATION_MESSAGES.DATE_REQUIRED;
-  if (!v.selectedSlot || !TIME_SLOTS.includes(v.selectedSlot)) {
+  if (!v.selectedSlot || !/^\d{2}:\d{2}$/.test(v.selectedSlot)) {
     e.selectedSlot = VALIDATION_MESSAGES.SLOT_REQUIRED;
   }
 
@@ -109,9 +110,9 @@ function validate(
 }
 
 const AppointmentsPage: React.FC = () => {
-  const { state, isSlotBooked, isSlotBlocked, bookAppointment, userTzInfo, sessionHours } = useApp();
+  const { authUser } = useAuth();
+  const { recordAppointment, userTzInfo, sessionHours } = useScheduling();
   const { tenant } = useTenant();
-  const { authUser } = state;
 
   useEffect(() => {
     try {
@@ -120,15 +121,6 @@ const AppointmentsPage: React.FC = () => {
       window.scrollTo(0, 0);
     }
   }, []);
-
-  const fullyBookedDates = useMemo(() => {
-    const counts: Record<string, number> = {};
-    state.appointments.forEach((apt) => {
-      if (apt.status === "Cancelled") return;
-      counts[apt.date] = (counts[apt.date] || 0) + 1;
-    });
-    return Object.keys(counts).filter((d) => counts[d] >= TIME_SLOTS.length);
-  }, [state.appointments]);
 
   const initialNames = useMemo(() => splitFullName(authUser?.name ?? ""), [authUser?.name]);
 
@@ -149,11 +141,26 @@ const AppointmentsPage: React.FC = () => {
   const [errors, setErrors] = useState<AppointmentFormErrors>({});
   const [loading, setLoading] = useState(false);
   const [confirmed, setConfirmed] = useState<AppointmentPayload | null>(null);
+  const [policyAcceptance, setPolicyAcceptance] = useState<(BookingPolicyAcceptance & { hospital_id: string; user_id: string }) | null>(null);
+  const [policyReload, setPolicyReload] = useState(0);
+  const [policyError, setPolicyError] = useState("");
+  const policyUserId = authUser?.id || "";
+  const requiresPolicies = !authUser || authUser.role === "patient";
+  const handlePolicyChange = useCallback((acceptance: (BookingPolicyAcceptance & { hospital_id: string }) | null) => {
+    setPolicyAcceptance(acceptance ? { ...acceptance, user_id: policyUserId } : null);
+  }, [policyUserId]);
 
   const [continuity, setContinuity] = useState<ContinuityPreferenceResponse | null>(null);
   const [continuityLoading, setContinuityLoading] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState<DoctorSummary | null>(null);
   const [selectedLocalizedSlot, setSelectedLocalizedSlot] = useState<LocalizedUserSlot | null>(null);
+  const doctorChoiceMade = useRef(false);
+  useEffect(() => {
+    doctorChoiceMade.current = false;
+    setSelectedDoctor(null);
+    setSelectedLocalizedSlot(null);
+    setForm((previous) => ({ ...previous, selectedDate: "", selectedSlot: "" }));
+  }, [tenant.id, authUser?.id]);
 
   const activeDoctor = useMemo(() => {
     return selectedDoctor
@@ -161,20 +168,19 @@ const AppointmentsPage: React.FC = () => {
           id: selectedDoctor.id,
           name: selectedDoctor.name,
           title: selectedDoctor.title || "Consulting Physician",
-          qualifications: tenant.doctor.qualifications,
-          regNo: tenant.doctor.regNo,
-          experienceYears: tenant.doctor.experienceYears,
+          qualifications: selectedDoctor.qualifications || "",
+          regNo: tenant.doctors?.find((d) => d.id === selectedDoctor.id)?.regNo || "",
+          experienceYears: tenant.doctors?.find((d) => d.id === selectedDoctor.id)?.experienceYears || 0,
           specialties: selectedDoctor.specialties || tenant.doctor.specialties,
           aboutText: tenant.doctor.aboutText,
-          consultationFee: (selectedDoctor as any).consultationFee || tenant.doctor.consultationFee,
-          availability: (selectedDoctor as any).availability || tenant.doctor.availability,
+          consultationFee: selectedDoctor.consultation_fee ?? tenant.doctors?.find((d) => d.id === selectedDoctor.id)?.consultationFee,
+          availability: selectedDoctor.availability,
         }
       : tenant.doctor;
   }, [selectedDoctor, tenant.doctor]);
 
   useEffect(() => {
-    const ident = form.email.trim() || form.phone.trim() || authUser?.email || authUser?.phone;
-    if (!ident) return;
+    const ident = authUser?.email || form.email.trim() || form.phone.trim() || "";
 
     let isSubscribed = true;
     const controller = new AbortController();
@@ -189,16 +195,18 @@ const AppointmentsPage: React.FC = () => {
         );
         if (isSubscribed && res) {
           setContinuity(res);
-          if (!selectedDoctor) {
+          if (!selectedDoctor && !doctorChoiceMade.current) {
             if (res.status === "doctor_inactive" && res.recommended_alternate) {
               setSelectedDoctor(res.recommended_alternate);
-            } else if (res.preferred_doctor) {
+            } else if (res.is_returning_patient && res.preferred_doctor) {
               setSelectedDoctor(res.preferred_doctor);
             }
           }
         }
-      } catch {
-        // ignored if aborted or network interrupted
+      } catch (error) {
+        if (isSubscribed) setErrors((previous) => ({
+          ...previous, selectedSlot: error instanceof Error ? error.message : "Doctor preference could not be loaded.",
+        }));
       } finally {
         if (isSubscribed) setContinuityLoading(false);
       }
@@ -266,16 +274,25 @@ const AppointmentsPage: React.FC = () => {
   const handleSelectSlot = useCallback(
     (s: string, localizedSlot?: LocalizedUserSlot) => {
       update("selectedSlot", s);
-      if (localizedSlot) {
-        setSelectedLocalizedSlot(localizedSlot);
-      }
+      setSelectedLocalizedSlot(localizedSlot || null);
     },
     [update]
   );
+  const selectDoctor = (doctor: DoctorSummary | null) => {
+    doctorChoiceMade.current = true;
+    setSelectedDoctor(doctor);
+    update("selectedSlot", "");
+    setSelectedLocalizedSlot(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const errs = validate(form, isSlotBooked, isSlotBlocked);
+    if (requiresPolicies && (!policyAcceptance || policyAcceptance.hospital_id !== tenant.id || policyAcceptance.user_id !== policyUserId)) {
+      setPolicyError("Please review and accept both booking policies.");
+      return;
+    }
+    setPolicyError("");
+    const errs = validate(form);
     if (Object.keys(errs).length) {
       setErrors(errs);
       document.getElementById(Object.keys(errs)[0])?.focus();
@@ -290,23 +307,6 @@ const AppointmentsPage: React.FC = () => {
         return;
       }
 
-      const activeSlotDate = selectedLocalizedSlot.hospitalDateYMD;
-      const activeSlotTime = selectedLocalizedSlot.hospitalSlot24;
-
-      if (isSlotBooked(activeSlotDate, activeSlotTime)) {
-        setErrors({
-          selectedSlot: `The ${selectedLocalizedSlot.userTime12} consultation slot has already been reserved by another patient. Please choose an available time slot.`,
-        });
-        return;
-      }
-
-      const blk = isSlotBlocked(activeSlotDate, activeSlotTime);
-      if (blk) {
-        setErrors({
-          selectedSlot: `The ${selectedLocalizedSlot.userTime12} time slot is currently blocked by doctor schedule (${blk.reason}). Please choose an available time slot.`,
-        });
-        return;
-      }
     } else if (isSlotPassed(form.selectedDate, form.selectedSlot)) {
       setErrors({
         selectedSlot: "The selected consultation slot has elapsed. Please select an upcoming slot.",
@@ -319,8 +319,8 @@ const AppointmentsPage: React.FC = () => {
     const userTz = userTzInfo;
     const isOverseasPatient = !userTz.isHospitalTimezone;
 
-    const chosenDoctorName = selectedDoctor?.name || tenant.doctor.name || HOSPITAL.DOCTOR_NAME;
-    const chosenDoctorId = selectedDoctor?.id || tenant.doctor.id || "doc-default";
+    const chosenDoctorName = selectedDoctor?.name || "Reception assignment pending";
+    const chosenDoctorId = selectedDoctor?.id;
     const contStatus = continuity?.status === "preferred_doctor_available"
       ? "Continuing Care"
       : (continuity?.status === "doctor_inactive"
@@ -337,8 +337,8 @@ const AppointmentsPage: React.FC = () => {
       ? selectedLocalizedSlot.isoTimestamp
       : toISO(form.selectedDate, form.selectedSlot, tenantTz);
     const isoEndTime = selectedLocalizedSlot
-      ? new Date(new Date(selectedLocalizedSlot.isoTimestamp).getTime() + 30 * 60000).toISOString()
-      : toISO(form.selectedDate, addMinutes(form.selectedSlot, 30), tenantTz);
+      ? new Date(new Date(selectedLocalizedSlot.isoTimestamp).getTime() + (tenant.hours?.consultationSlotMinutes || 30) * 60000).toISOString()
+      : toISO(form.selectedDate, addMinutes(form.selectedSlot, tenant.hours?.consultationSlotMinutes || 30), tenantTz);
 
     const newAppointment: BookedAppointment = {
       id: `apt-${Date.now()}`,
@@ -364,8 +364,6 @@ const AppointmentsPage: React.FC = () => {
       status: "Confirmed",
       createdAt: new Date().toISOString(),
     };
-    bookAppointment(newAppointment);
-
     const payload: AppointmentPayload = {
       patientDetails: {
         name:  form.name.trim(),
@@ -374,7 +372,7 @@ const AppointmentsPage: React.FC = () => {
       },
       startTime: isoStartTime,
       endTime:   isoEndTime,
-      providerCalendarId:      selectedDoctor?.calendar_id || HOSPITAL.DOCTOR_EMAIL,
+      providerCalendarId:      selectedDoctor?.calendar_id || "",
       patientCalendarSyncRequested: form.syncToPatientCal,
       doctorId: chosenDoctorId,
       doctorName: chosenDoctorName,
@@ -382,18 +380,17 @@ const AppointmentsPage: React.FC = () => {
       continuityStatus: contStatus,
     };
 
-    await api.appointments.book({
+    try {
+    const result = await api.appointments.book({
       user_email: payload.patientDetails.email,
       user_name: payload.patientDetails.name,
       start_time: payload.startTime,
       end_time: payload.endTime,
       summary: `Homoeopathy Consultation with ${chosenDoctorName} — ${tenant.name}`,
       description: `Clinical consultation with ${chosenDoctorName} at ${tenant.name} (${tenant.contact.address.city}).\nType: ${newAppointment.type}\nContinuity: ${contStatus}\nReason: ${newAppointment.chiefReason}`,
-      phone: payload.patientDetails.phone,
-      patient_id: newAppointment.patientId,
+      user_phone: payload.patientDetails.phone,
       hospital_id: tenant.id,
       doctor_id: chosenDoctorId,
-      calendar_id: payload.providerCalendarId,
       continuity_status: contStatus,
       hospital_date: hospitalDate,
       hospital_slot: hospitalSlot,
@@ -401,23 +398,37 @@ const AppointmentsPage: React.FC = () => {
       user_time: aptTime,
       user_timezone: userTzInfo.timeZone,
       consultation_type: newAppointment.type,
+      ...(requiresPolicies && policyAcceptance ? { policy_acceptance: {
+        version: policyAcceptance.version,
+        terms_accepted: policyAcceptance.terms_accepted,
+        privacy_accepted: policyAcceptance.privacy_accepted,
+      } } : {}),
     });
 
-    await api.email.sendNotification({
-      email: payload.patientDetails.email,
-      subject: `Appointment Booking Confirmed — ${tenant.name}`,
-      body: `Dear ${payload.patientDetails.name},\nYour appointment with ${chosenDoctorName} at ${tenant.name} (${tenant.contact.address.street}, ${tenant.contact.address.city}) has been confirmed.\nDate & Time: ${aptDate} at ${aptTime} (${userTzInfo.label || userTzInfo.timeZone})\nContinuity: ${contStatus}\nConsultation Type: ${newAppointment.type}\nPhone / WhatsApp: ${tenant.contact.phone}`,
+    recordAppointment(result.appointment);
+    setConfirmed({ ...payload, status: result.appointment.status === "Pending" ? "Pending" : "Confirmed",
+      emailDelivery: typeof result.email_delivery?.status === "string" ? result.email_delivery.status :
+        result.email_delivery?.success ? "Dispatched" : "Not dispatched",
+      calendarDelivery: result.calendar_event?.success ? "Invitation dispatched" :
+        typeof result.calendar_event?.status === "string" ? result.calendar_event.status.replaceAll("_", " ") : "Not configured",
     });
-
-    await new Promise((r) => setTimeout(r, 1200));
-    setLoading(false);
-    setConfirmed(payload);
+    } catch (error) {
+      if (error instanceof Error && "status" in error && error.status === 412) {
+        setPolicyAcceptance(null);
+        setPolicyReload((value) => value + 1);
+        setPolicyError(error.message);
+      } else {
+        setErrors({ selectedSlot: error instanceof Error ? error.message : "Appointment could not be booked." });
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (confirmed) {
     return (
       <div className="py-4">
-        <AppointmentConfirmationBanner payload={confirmed} onReset={() => { setForm(INITIAL); setConfirmed(null); }} />
+        <AppointmentConfirmationBanner payload={confirmed} onReset={() => { setForm(INITIAL); setPolicyAcceptance(null); setConfirmed(null); }} />
       </div>
     );
   }
@@ -450,7 +461,7 @@ const AppointmentsPage: React.FC = () => {
         tenant={tenant}
         activeDoctor={activeDoctor}
         selectedDoctor={selectedDoctor}
-        onSelectDoctor={(doc: DoctorSummary) => setSelectedDoctor(doc)}
+        onSelectDoctor={selectDoctor}
       />
 
       {/* ── Dynamic Walk-in vs Scheduled Consultation Guide ─────────── */}
@@ -462,6 +473,16 @@ const AppointmentsPage: React.FC = () => {
       />
 
       <form id="appointment-form" onSubmit={handleSubmit} noValidate className="space-y-5">
+        <label className="block bg-white rounded-2xl p-4 text-sm font-semibold">
+          Consulting physician
+          <select aria-label="Consulting physician" value={selectedDoctor?.id || ""}
+            onChange={(event) => selectDoctor(continuity?.hospital_doctors.find((doctor) => doctor.id === event.target.value) || null)}
+            className="block w-full mt-2 rounded-xl border border-stone-300 p-2">
+            <option value="">Let reception assign an available doctor</option>
+            {continuity?.hospital_doctors.map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.name}</option>)}
+          </select>
+          <p className="text-xs font-normal mt-2">Without a doctor choice, this slot is reserved for reception assignment.</p>
+        </label>
         {/* ── Patient details ────────────────────────── */}
         <PatientDetailsCard
           form={form}
@@ -477,7 +498,7 @@ const AppointmentsPage: React.FC = () => {
           continuity={continuity}
           loading={continuityLoading}
           selectedDoctor={selectedDoctor}
-          onSelectDoctor={(doc: DoctorSummary) => setSelectedDoctor(doc)}
+          onSelectDoctor={selectDoctor}
           onSelectDate={(d: string) => {
             update("selectedDate", d);
             update("selectedSlot", "");
@@ -511,7 +532,7 @@ const AppointmentsPage: React.FC = () => {
               update("selectedSlot", "");
               setSelectedLocalizedSlot(null);
             }}
-            bookedDates={fullyBookedDates}
+            bookedDates={[]}
             error={errors.selectedDate}
           />
         </div>
@@ -528,7 +549,7 @@ const AppointmentsPage: React.FC = () => {
               setSelectedLocalizedSlot(null);
             }}
             selectedLocalizedSlotKey={selectedLocalizedSlot?.slotKey}
-            selectedDoctor={activeDoctor}
+            selectedDoctor={selectedDoctor}
             error={errors.selectedSlot}
           />
         </DashboardErrorBoundary>
@@ -581,6 +602,13 @@ const AppointmentsPage: React.FC = () => {
             </div>
           )}
         </Card>
+
+        {requiresPolicies && (
+          <>
+            <BookingPolicies key={`${tenant.id}-${policyUserId}-${policyReload}`} hospitalId={tenant.id} onChange={handlePolicyChange} />
+            {policyError && <p role="alert" className="text-sm text-rose-700">{policyError}</p>}
+          </>
+        )}
 
         {/* ── Submit ─────────────────────────────────── */}
         <Button

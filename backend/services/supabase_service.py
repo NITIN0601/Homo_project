@@ -92,7 +92,7 @@ def get_rest_url() -> str:
     return get_supabase_rest_url()
 
 
-def get_headers(use_service_role: bool = False) -> dict[str, str]:
+def get_headers(use_service_role: bool = True) -> dict[str, str]:
     key = get_supabase_service_key() if use_service_role else get_supabase_anon_key()
     return {
         "apikey": key,
@@ -151,22 +151,21 @@ def _save_fallback(file_path: Path, data: list[dict[str, Any]]) -> None:
 
 
 async def check_supabase_health() -> dict[str, Any]:
-    """Probes Supabase PostgREST endpoint to detect online/offline status."""
-    url = f"{get_rest_url()}/"
+    """Probes a required database table without returning clinical data."""
+    url = f"{get_rest_url()}/hospitals?select=id&limit=1"
     try:
         client = await get_client()
         res = await client.get(url, headers=get_headers(), timeout=2.0)
-        is_online = res.status_code in (200, 404, 301, 302)
-        return {"online": is_online, "status_code": res.status_code, "endpoint": get_rest_url()}
-    except Exception as exc:
-        return {"online": False, "error": str(exc), "endpoint": get_rest_url()}
+        return {"online": res.status_code == 200, "status_code": res.status_code}
+    except httpx.RequestError as exc:
+        return {"online": False, "error_type": type(exc).__name__}
 
 
 # ─── Anti-Spam Cryptographic Hash Validation ──────────────────────────────────
 
 
 async def check_and_insert_file_hash(
-    file_hash: str, file_name: str | None = None, file_size_bytes: int | None = None, uploaded_by: str = "mobile_worker"
+    file_hash: str, file_name: str | None = None, file_size_bytes: int | None = None, uploaded_by: str = "staff"
 ) -> dict[str, Any]:
     """
     Checks if an image/snapshot SHA-256 hash already exists.
@@ -271,6 +270,9 @@ async def insert_patient_record(
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
 
+    if settings.USE_MOCK_DATA:
+        return {**payload, "storage": "synthetic_demo"}
+
     url = f"{get_rest_url()}/patient_records"
     synced_to_supabase = False
 
@@ -287,15 +289,18 @@ async def insert_patient_record(
                 level="ERROR",
                 component="supabase_ehr",
                 message=f"Supabase returned HTTP {res.status_code} during patient record insert",
-                details={"status_code": res.status_code, "body": res.text[:200], "patient_name": patient_name},
+                details={"status_code": res.status_code},
             )
     except httpx.RequestError as exc:
         record_admin_alert(
             level="WARNING",
             component="supabase_connection",
-            message=f"Supabase connection dropped/offline during patient record insert: {exc}. Persisting to local fallback.",
-            details={"error": str(exc), "patient_name": patient_name},
+            message="Supabase connection failed during patient record insert.",
+            details={"error_type": type(exc).__name__},
         )
+
+    if not synced_to_supabase:
+        raise RuntimeError("Clinical record persistence failed.")
 
     # Local fallback storage with explicit sync tracking (SSOT)
     local_record = dict(payload)
@@ -311,7 +316,7 @@ async def insert_patient_record(
         records.insert(0, local_record)
     _save_fallback(RECORDS_FILE, records)
 
-    return payload
+    return {**payload, "storage": "supabase"}
 
 
 async def fetch_patient_records(is_mobile_view: bool = False) -> list[dict[str, Any]]:
@@ -327,7 +332,7 @@ async def fetch_patient_records(is_mobile_view: bool = False) -> list[dict[str, 
 
     try:
         client = await get_client()
-        res = await client.get(url, headers=get_headers(use_service_role=not is_mobile_view), timeout=4.0)
+        res = await client.get(url, headers=get_headers(use_service_role=True), timeout=4.0)
         if res.status_code == 200:
             supabase_records = res.json()
             supabase_online = True
@@ -336,33 +341,22 @@ async def fetch_patient_records(is_mobile_view: bool = False) -> list[dict[str, 
                 level="ERROR",
                 component="supabase_ehr",
                 message=f"Supabase query returned HTTP {res.status_code}",
-                details={"status_code": res.status_code, "body": res.text[:200]},
+                details={"status_code": res.status_code},
             )
     except httpx.RequestError as exc:
         record_admin_alert(
             level="WARNING",
             component="supabase_connection",
-            message=f"Supabase connection dropped or unavailable: {exc}. Serving patient records from local fallback.",
-            details={"error": str(exc)},
+            message="Supabase connection failed while retrieving patient records.",
+            details={"error_type": type(exc).__name__},
         )
+
+    if not supabase_online and not settings.USE_MOCK_DATA:
+        raise RuntimeError("Clinical record storage is unavailable.")
 
     fallback_records = _load_fallback(RECORDS_FILE)
 
-    if supabase_online:
-        # Reconcile split-brain: Check if any fallback records were created offline and are missing from Supabase
-        supabase_ids = {r.get("id") for r in supabase_records if r.get("id")}
-        un_synced_fallback = [r for r in fallback_records if r.get("id") not in supabase_ids]
-
-        if un_synced_fallback:
-            logger.info(
-                "Found %d offline records not yet in Supabase. Merging to prevent split-brain.", len(un_synced_fallback)
-            )
-            # Merge to return complete dataset
-            combined = list(un_synced_fallback) + list(supabase_records)
-        else:
-            combined = supabase_records
-    else:
-        combined = fallback_records
+    combined = supabase_records if supabase_online else fallback_records
 
     if is_mobile_view:
         # Strip local file paths to enforce mobile security
@@ -387,42 +381,64 @@ async def fetch_patient_records(is_mobile_view: bool = False) -> list[dict[str, 
 # ─── Supabase Appointments Integration ────────────────────────────────────────
 
 
+def _appointment_uuid(appointment_id: str) -> str:
+    try:
+        return str(uuid.UUID(appointment_id))
+    except ValueError:
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"appointment:{appointment_id}"))
+
+
+def _appointment_payload(appointment: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": _appointment_uuid(appointment["id"]),
+        "source_id": appointment["id"],
+        "hospital_id": appointment["hospitalId"],
+        "doctor_id": appointment.get("doctorId"),
+        "patient_name": appointment["patientName"],
+        "patient_email": appointment["patientEmail"],
+        "patient_phone": appointment.get("patientPhone") or "",
+        "start_time": appointment["start_time"],
+        "end_time": appointment["end_time"],
+        "doctor_title": appointment.get("doctorName"),
+        "status": appointment["status"].lower(),
+        "calendar_sync_requested": bool(appointment.get("calendarEventId")),
+        "appointment_data": appointment,
+    }
+
+
 async def sync_appointment_to_supabase(appointment: dict[str, Any]) -> dict[str, Any] | None:
     """
     Saves or syncs an appointment to public.appointments table in Supabase.
     Logs actionable errors on network failure rather than silently swallowing.
     """
-    url = f"{get_rest_url()}/appointments"
-    payload = {
-        "patient_name": appointment.get("patientName", "Patient"),
-        "patient_email": appointment.get("patientEmail", f"patient@{settings.HOSPITAL_DOMAIN}"),
-        "patient_phone": appointment.get("patientPhone", settings.HOSPITAL_PHONE),
-        "start_time": appointment.get("createdAt") or datetime.now(timezone.utc).isoformat(),
-        "end_time": datetime.now(timezone.utc).isoformat(),
-        "doctor_title": appointment.get("doctorName", settings.DOCTOR_NAME),
-        "status": appointment.get("status", "Confirmed").lower(),
-        "calendar_sync_requested": True,
-    }
+    if settings.USE_MOCK_DATA:
+        logger.debug("Synthetic appointments are persisted by the local JSON store.")
+        return None
+    url = f"{get_rest_url()}/appointments?on_conflict=id"
+    payload = _appointment_payload(appointment)
 
     try:
         client = await get_client()
-        res = await client.post(url, json=payload, headers=get_headers(), timeout=3.0)
+        headers = {**get_headers(), "Prefer": "resolution=merge-duplicates,return=representation"}
+        res = await client.post(url, json=payload, headers=headers, timeout=3.0)
         if res.status_code in (200, 201):
             records = res.json()
-            return records[0] if isinstance(records, list) and records else payload
+            if not isinstance(records, list) or not records:
+                raise ValueError("Supabase upsert did not return a persisted appointment.")
+            return format_supabase_appointment(records[0])
         else:
             record_admin_alert(
                 level="ERROR",
                 component="supabase_appointments",
                 message=f"Supabase appointment sync returned HTTP {res.status_code}",
-                details={"status_code": res.status_code, "body": res.text[:200], "patient": payload["patient_name"]},
+                details={"status_code": res.status_code},
             )
     except httpx.RequestError as exc:
         record_admin_alert(
             level="WARNING",
             component="supabase_connection",
             message=f"Supabase appointment sync connection dropped: {exc}",
-            details={"error": str(exc), "patient": payload["patient_name"]},
+            details={"error": str(exc)},
         )
     except Exception as exc:
         record_admin_alert(
@@ -436,6 +452,16 @@ async def sync_appointment_to_supabase(appointment: dict[str, Any]) -> dict[str,
 
 def format_supabase_appointment(item: dict[str, Any]) -> dict[str, Any]:
     """Formats Supabase appointments record into camelCase clinic format."""
+    snapshot = item.get("appointment_data")
+    if snapshot:
+        if not isinstance(snapshot, dict):
+            raise ValueError("Supabase appointment_data must be an object.")
+        statuses = {"confirmed": "Confirmed", "pending": "Pending", "completed": "Completed",
+                    "cancelled": "Cancelled", "in consultation": "In Consultation", "no-show": "No-Show"}
+        return {**snapshot, "id": item.get("source_id") or str(item["id"]),
+                "hospitalId": item["hospital_id"], "doctorId": item.get("doctor_id"),
+                "doctorName": item.get("doctor_title"), "status": statuses[item["status"].lower()],
+                "start_time": item["start_time"], "end_time": item["end_time"]}
     st = item.get("start_time", "")
     date_val = "Today"
     time_val = "10:00 AM"
@@ -465,7 +491,8 @@ def format_supabase_appointment(item: dict[str, Any]) -> dict[str, Any]:
         "type": item.get("type", "In-Person Clinic Visit"),
         "chiefReason": item.get("chief_reason", "Clinical Consultation"),
         "status": (item.get("status") or "Confirmed").capitalize(),
-        "doctorName": item.get("doctor_title", settings.DOCTOR_NAME),
+        "doctorId": item.get("doctor_id"),
+        "doctorName": item.get("doctor_title"),
         "hospitalId": item.get("hospital_id") or item.get("hospitalId") or "default",
         "createdAt": item.get("created_at") or st,
     }
@@ -473,15 +500,25 @@ def format_supabase_appointment(item: dict[str, Any]) -> dict[str, Any]:
 
 def format_supabase_inventory(item: dict[str, Any]) -> dict[str, Any]:
     """Formats Supabase inventory table record into camelCase medicine item."""
+    price = item.get("price_inr")
+    if price is None:
+        price = item.get("priceINR")
+    stock_qty = item.get("stock_qty")
+    if stock_qty is None:
+        stock_qty = item.get("stockQty")
+    reorder_qty = item.get("reorder_qty")
+    if reorder_qty is None:
+        reorder_qty = item.get("reorderQty")
+
     return {
         "id": str(item.get("id")),
         "name": item.get("name"),
         "potency": item.get("potency", "30C"),
         "formulation": item.get("formulation", "Globules"),
-        "priceINR": float(item.get("price_inr") or item.get("priceINR", 180)),
+        "priceINR": float(180 if price is None else price),
         "category": item.get("category", "Classical Homeopathy"),
-        "stockQty": int(item.get("stock_qty") or item.get("stockQty", 50)),
-        "reorderQty": int(item.get("reorder_qty") or item.get("reorderQty", 10)),
+        "stockQty": int(50 if stock_qty is None else stock_qty),
+        "reorderQty": int(10 if reorder_qty is None else reorder_qty),
         "supplier": item.get("supplier", "SBL Pvt Ltd"),
         "lastRestocked": str(item.get("last_restocked") or item.get("lastRestocked", "")),
         "expiryDate": str(item.get("expiry_date") or item.get("expiryDate", "")),
@@ -493,6 +530,8 @@ def format_supabase_inventory(item: dict[str, Any]) -> dict[str, Any]:
 
 
 async def fetch_appointments_from_supabase() -> list[dict[str, Any]]:
+    if settings.USE_MOCK_DATA:
+        return []
     """Fetches appointments list from Supabase as Priority 1."""
     url = f"{get_rest_url()}/appointments?select=*&order=created_at.desc"
     try:
@@ -528,7 +567,9 @@ async def fetch_appointments_from_supabase() -> list[dict[str, Any]]:
 
 async def update_appointment_status_in_supabase(appointment_id: str, new_status: str) -> dict[str, Any] | None:
     """Updates appointment status in Supabase as Priority 1."""
-    url = f"{get_rest_url()}/appointments?id=eq.{appointment_id}"
+    if settings.USE_MOCK_DATA:
+        return None
+    url = f"{get_rest_url()}/appointments?id=eq.{_appointment_uuid(appointment_id)}"
     payload = {"status": new_status.lower()}
     try:
         client = await get_client()

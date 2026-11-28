@@ -1,9 +1,9 @@
 import React from "react";
-import { useApp } from "@app/store";
+import { useNavigation } from "@app/store";
 import { useHospital } from "@core/tenancy";
 
 export const TermsPage: React.FC = () => {
-  const { navigateTo } = useApp();
+  const { navigateTo } = useNavigation();
   const hospital = useHospital();
 
   const customTerms = hospital.legal?.termsConditionsText;

@@ -2,7 +2,8 @@ import React, { useState, useMemo } from "react";
 import type { BookedAppointment } from "@core/types";
 import { HOSPITAL } from "../../../core/config";
 import { useTenant } from "@core/tenancy";
-import { Badge, Button } from "../../../shared/ui";
+import { Badge, Button, useToast } from "../../../shared/ui";
+import { api } from "@app/api/apiServiceFacade";
 
 interface AppointmentsTabProps {
   appointments: BookedAppointment[];
@@ -12,6 +13,7 @@ interface AppointmentsTabProps {
   onOpenCancelModal: (id: string) => void;
   onOpenUploadPrescription: (patientId: string, chiefReason?: string) => void;
   onNavigateToPatient: (patientId: string) => void;
+  onDoctorAssigned?: (appointment: BookedAppointment) => void;
 }
 
 export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
@@ -22,13 +24,45 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
   onOpenCancelModal,
   onOpenUploadPrescription,
   onNavigateToPatient,
+  onDoctorAssigned,
 }) => {
   const { tenant } = useTenant();
+  const toast = useToast();
+  const [doctorFilter, setDoctorFilter] = useState("");
+  const [assigning, setAssigning] = useState<string | null>(null);
+  const [availableDoctors, setAvailableDoctors] = useState<Record<string, string[]>>({});
+  const doctors = tenant.doctors?.length ? tenant.doctors : [tenant.doctor];
+  const loadAssignable = async (appointmentId: string) => {
+    try {
+      const availability = await api.appointments.getAssignableDoctors(appointmentId);
+      setAvailableDoctors((previous) => ({ ...previous, [appointmentId]: availability.available_doctor_ids }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Available doctors could not be loaded.");
+    }
+  };
+  const assignDoctor = async (appointmentId: string, doctorId: string) => {
+    if (!doctorId) return;
+    setAssigning(appointmentId);
+    try {
+      const appointment = await api.appointments.assignDoctor(appointmentId, doctorId);
+      onDoctorAssigned?.(appointment);
+      toast.success("Doctor assigned to the consultation.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Doctor assignment failed.");
+    } finally {
+      setAssigning(null);
+    }
+  };
+  const changeStatus = async (id: string, status: BookedAppointment["status"]) => {
+    try { await onStatusChange(id, status); }
+    catch (error) { toast.error(error instanceof Error ? error.message : "Appointment status was not saved."); }
+  };
   const [filter, setFilter] = useState<"all" | "today" | "tele" | "in_person" | "completed" | "cancelled">("all");
   const [searchQuery, setSearchQuery] = useState("");
 
   const filteredAppointments = useMemo(() => {
     return appointments.filter((apt) => {
+      if (doctorFilter === "unassigned" ? !!apt.doctorId : doctorFilter && apt.doctorId !== doctorFilter) return false;
       const q = searchQuery.toLowerCase();
       const matchesSearch =
         q === "" ||
@@ -47,7 +81,7 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
 
       return true;
     });
-  }, [appointments, searchQuery, filter, todayYMD]);
+  }, [appointments, searchQuery, filter, todayYMD, doctorFilter]);
 
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -83,6 +117,13 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
 
       {/* Search & Filter Toolbar */}
       <div className="bg-white p-4 rounded-3xl card-shadow border border-stone-100 flex flex-wrap items-center justify-between gap-3">
+        <select aria-label="Filter appointments by doctor" value={doctorFilter} onChange={(event) => setDoctorFilter(event.target.value)}
+          className="text-xs rounded-xl border border-stone-300 p-2">
+          <option value="">All doctors</option>
+          <option value="unassigned">Awaiting reception assignment</option>
+          {doctors.filter((doctor) => doctor.id).map((doctor) =>
+            <option key={doctor.id} value={doctor.id}>{doctor.name}</option>)}
+        </select>
         <div className="flex-1 min-w-[240px] max-w-md">
           <input
             type="search"
@@ -193,7 +234,7 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                   <select
                     value={apt.status}
                     onChange={(e) =>
-                      onStatusChange(apt.id, e.target.value as BookedAppointment["status"])
+                      void changeStatus(apt.id, e.target.value as BookedAppointment["status"])
                     }
                     className={`text-xs font-black rounded-xl px-2.5 py-1 border cursor-pointer ${
                       apt.status === "In Consultation"
@@ -212,6 +253,18 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                     <option value="Cancelled">✕ Cancelled</option>
                   </select>
                 </div>
+                <label className="block text-xs font-semibold">
+                  Physician: {apt.doctorName || "Awaiting reception assignment"}
+                  <select aria-label={`Assign doctor for ${apt.patientName}`} value={apt.doctorId || ""}
+                    disabled={assigning === apt.id || ["Cancelled", "Completed", "In Consultation"].includes(apt.status)}
+                    onFocus={() => { void loadAssignable(apt.id); }}
+                    onChange={(event) => { void assignDoctor(apt.id, event.target.value); }}
+                    className="block w-full mt-1 rounded-xl border border-stone-300 p-2">
+                    <option value="">Select an available doctor</option>
+                    {doctors.filter((doctor) => doctor.id && (!availableDoctors[apt.id] || availableDoctors[apt.id].includes(doctor.id) || doctor.id === apt.doctorId))
+                      .map((doctor) => <option key={doctor.id} value={doctor.id}>{doctor.name}</option>)}
+                  </select>
+                </label>
               </div>
 
               {/* Patient Phone & Contact Details */}
@@ -234,7 +287,7 @@ export const AppointmentsTab: React.FC<AppointmentsTabProps> = ({
                 <div className="bg-rose-50 border border-rose-200 text-rose-900 p-2.5 rounded-xl text-xs flex items-center justify-between">
                   <span><strong>Cancellation Reason:</strong> {apt.cancellationReason || "Appointment cancelled by hospital/patient."}</span>
                   <button
-                    onClick={() => onStatusChange(apt.id, "Confirmed")}
+                    onClick={() => { void changeStatus(apt.id, "Confirmed"); }}
                     className="text-[11px] font-bold text-emerald-800 hover:underline cursor-pointer bg-white px-2 py-0.5 rounded border border-rose-200 ml-2"
                   >
                     ↺ Restore

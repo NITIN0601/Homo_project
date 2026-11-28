@@ -165,7 +165,6 @@ frontend/src/app/error/NotFoundPage.tsx
 frontend/src/app/error/RootErrorBoundary.tsx
 frontend/src/app/error/RouteErrorFallback.tsx
 frontend/src/app/error/index.ts
-frontend/src/app/layout/AppShell.tsx
 frontend/src/app/layout/BottomNav.tsx
 frontend/src/app/layout/DemoHeaderBanner.tsx
 frontend/src/app/layout/NavAdminLinks.tsx
@@ -407,7 +406,6 @@ frontend/src/domains/scheduling/pages/CalendarTab.tsx
 frontend/src/domains/tenant-governance/api/hospitalService.ts
 frontend/src/domains/tenant-governance/api/tenantMapper.ts
 frontend/src/domains/tenant-governance/components/BrandingSection.tsx
-frontend/src/domains/tenant-governance/components/ClinicalModulesSection.tsx
 frontend/src/domains/tenant-governance/components/DoctorCredentialsStep.tsx
 frontend/src/domains/tenant-governance/components/DoctorProfileSection.tsx
 frontend/src/domains/tenant-governance/components/FacilityBrandingStep.tsx

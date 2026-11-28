@@ -2,13 +2,8 @@
 Unified Multi-Tenant Onboarding Engine (Microservice Pattern).
 Consolidates onboarding lifecycle across Hospital Facilities, Medical Practitioners, and Patients.
 
-Stages:
-1. Validation & Schema Normalization
-2. Identity & Storage Provisioning (Tenancy Isolation)
-3. Capability & Feature Governance (Doctor vs. Patient visibility)
-4. Credential & Invite Generation (Google 1-Click + Password Token)
-5. Transactional Notification Dispatch (Resend Email API)
-6. Enterprise Audit Logging (HIPAA/ABDM trace)
+Doctor onboarding currently creates a profile only; it does not provision an
+account or send an invitation until separate doctor permissions are implemented.
 """
 
 import logging
@@ -22,8 +17,8 @@ from core.currency_utils import infer_currency_from_country
 from core.timezone_utils import infer_timezone_from_location
 from services.auth_service import create_user_invite, register_user, validate_email
 from services.doctor_service import create_doctor
-from services.email_service import send_appointment_confirmation, send_doctor_onboarding_email
-from services.hospital_service import create_hospital, delete_hospital
+from services.email_service import send_appointment_confirmation
+from services.hospital_service import create_hospital, delete_hospital, save_hospital
 
 logger = logging.getLogger("onboarding_service")
 
@@ -85,12 +80,12 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
     legal = {
         "termsConditionsText": payload.get("terms_conditions_text")
         or payload.get("terms_conditions")
-        or payload.get("legal", {}).get("termsConditionsText"),
+        or (payload.get("legal") or {}).get("termsConditionsText"),
         "privacyPolicyText": payload.get("privacy_policy_text")
         or payload.get("privacy_policy")
-        or payload.get("legal", {}).get("privacyPolicyText"),
+        or (payload.get("legal") or {}).get("privacyPolicyText"),
         "emergencyNotice": payload.get("emergency_notice")
-        or payload.get("legal", {}).get("emergencyNotice")
+        or (payload.get("legal") or {}).get("emergencyNotice")
         or f"Emergency services at {name} should be contacted immediately by telephone in life-threatening scenarios.",
         "lastUpdated": datetime.now(timezone.utc).isoformat(),
     }
@@ -110,11 +105,15 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
         "facilityType": facility_type,
         "short_name": payload.get("short_name") or name.split()[0],
         "tagline": payload.get("tagline") or "Compassionate Healthcare with Clinical Precision",
+        "domain": payload.get("domain"),
         "phone": payload.get("phone", "+91 98450 00000"),
         "email": payload.get("email", f"admin@{clean_id}.ehr"),
+        "google_review_url": payload.get("google_review_url", ""),
+        "google_place_id": payload.get("google_place_id", ""),
         "street": payload.get("street", "123 Healthcare Blvd"),
         "city": payload.get("city", "Bengaluru"),
         "state": payload.get("state", "Karnataka"),
+        "pincode": payload.get("pincode", ""),
         "country": payload.get("country", "India"),
         "primary_color": primary_color,
         "accent_color": accent_color,
@@ -152,6 +151,10 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
         "sundayPolicy": payload.get("sunday_policy", "Prior Appointment Only"),
     }
     hospital_record["features"] = features
+    hospital_record["featureLimits"] = dict(features)
+    hospital_record["adminCustomization"] = payload.get("admin_customization") or {
+        "enabled": False, "sections": [], "features": []
+    }
     hospital_record["legal"] = legal
 
     # Production Deployment, Release Tracking & Device Governance
@@ -278,6 +281,11 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
             doctor_result = doctor_resp.get("doctor")
             invite_result = doctor_resp.get("invite")
             email_delivery = doctor_resp.get("email_delivery")
+            if doctor_result:
+                lead_doctor = {**doctor_result, "aboutText": doctor_result.get("bio", "")}
+                created_hospital["doctor"] = lead_doctor
+                created_hospital["doctors"] = [lead_doctor]
+                save_hospital(created_hospital)
         except Exception as exc:
             # Atomic transaction rollback: clean up the newly created hospital if lead doctor fails
             logger.error(f"Lead doctor onboarding failed for hospital '{clean_id}'. Rolling back hospital: {exc}")
@@ -305,7 +313,7 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
 
 
 async def _onboard_doctor(payload: dict[str, Any], actor_email: str) -> dict[str, Any]:
-    """Provisions a medical practitioner, grants Google OAuth eligibility, and sends activation email."""
+    """Creates a practitioner profile without granting account access."""
     hospital_id = (payload.get("hospital_id") or payload.get("hospitalId") or "default").strip().lower()
     doc_email = validate_email(payload["email"])
     doc_name = payload.get("name", "Dr. Practitioner").strip()
@@ -351,37 +359,9 @@ async def _onboard_doctor(payload: dict[str, Any], actor_email: str) -> dict[str
 
     saved_doc = create_doctor(doc_record)
 
-    # Generate Doctor Activation Invite (Admin Role)
-    invite = create_user_invite(
-        email=doc_email,
-        name=doc_name,
-        role="admin",
-        hospital_id=hospital_id,
-        phone=doc_record["phone"],
-        created_by=actor_email,
-    )
-    invite_url = f"{settings.FRONTEND_URL}/join?token={invite['token']}"
-    invite["invite_url"] = invite_url
-
-    # Dispatch Welcome & Credential Email via Resend
-    from services.hospital_service import get_hospital
-
-    hospital_data = get_hospital(hospital_id)
-    hospital_name = hospital_data.get("name", "Medical Clinic")
-
-    email_delivery = await send_doctor_onboarding_email(
-        doctor_email=doc_email,
-        doctor_name=doc_name,
-        doctor_title=doc_record["title"],
-        hospital_name=hospital_name,
-        hospital_id=hospital_id,
-        invite_url=invite_url,
-        reg_no=doc_record["regNo"],
-    )
-
     record_audit_entry(
         {
-            "event_type": "DOCTOR_ONBOARDED",
+            "event_type": "DOCTOR_PROFILE_CREATED",
             "actor": actor_email,
             "details": {"doctor_id": doc_id, "email": doc_email, "hospital_id": hospital_id},
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -392,9 +372,9 @@ async def _onboard_doctor(payload: dict[str, Any], actor_email: str) -> dict[str
         "status": "success",
         "target": "doctor",
         "doctor": saved_doc,
-        "invite": invite,
-        "invite_url": invite_url,
-        "email_delivery": email_delivery,
+        "invite": None,
+        "invite_url": None,
+        "email_delivery": None,
     }
 
 

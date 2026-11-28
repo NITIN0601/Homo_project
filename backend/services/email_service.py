@@ -37,6 +37,8 @@ async def send_appointment_confirmation(
     hospital_id: str | None = None,
     doctor_id: str | None = None,
     api_key: str | None = None,
+    appointment_status: str = "Confirmed",
+    calendar_invitation_sent: bool = False,
 ) -> dict[str, Any]:
     """
     Sends an appointment confirmation email via the official Resend API (https://api.resend.com/emails).
@@ -45,12 +47,14 @@ async def send_appointment_confirmation(
     key = api_key or RESEND_API_KEY
     hospital = get_hospital(hospital_id)
     doctor = get_doctor(doctor_id, hospital.get("id"))
+    if doctor_id and not doctor:
+        return {"success": False, "status": "unavailable", "reason": "Doctor is not assigned to this hospital."}
 
-    doc_name = doctor_name or doctor.get("name")
+    doc_name = doctor_name or (doctor or {}).get("name") or "your clinician"
     h_name = hospital.get("name", "Medical Center")
     h_city = hospital.get("contact", {}).get("address", {}).get("city", "Bengaluru")
     hosp_loc = hospital_location or f"{h_name}, {h_city}"
-    admin_email = HOSPITAL_ADMIN_EMAIL or hospital.get("contact", {}).get("email")
+    admin_email = hospital.get("contact", {}).get("email") or HOSPITAL_ADMIN_EMAIL
     hospital_phone = hospital.get("contact", {}).get("phone") or settings.HOSPITAL_PHONE
     addr_dict = hospital.get("contact", {}).get("address", {})
     addr_str = (
@@ -59,7 +63,12 @@ async def send_appointment_confirmation(
         else settings.HOSPITAL_ADDRESS
     )
 
-    subject = f"Appointment Confirmed — {h_name}"
+    subject = f"Appointment {'Reserved' if appointment_status == 'Pending' else 'Confirmed'} — {h_name}"
+    booking_message = (
+        "Your appointment slot has been reserved. Reception will assign an available doctor."
+        if appointment_status == "Pending"
+        else f"Your consultation appointment with <strong>{doc_name}</strong> has been successfully confirmed."
+    )
     html_content = f"""
     <!DOCTYPE html>
     <html>
@@ -72,7 +81,7 @@ async def send_appointment_confirmation(
           <div style="padding: 24px;">
             <p style="margin: 0 0 16px 0; font-size: 15px;">Dear <strong>{customer_name}</strong>,</p>
             <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.5; color: #44403c;">
-              Your consultation appointment with <strong>{doc_name}</strong> has been successfully confirmed.
+              {booking_message}
             </p>
 
             <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 16px; margin-bottom: 20px;">
@@ -93,7 +102,7 @@ async def send_appointment_confirmation(
             </div>
 
             <p style="margin: 0 0 8px 0; font-size: 12px; color: #78716c;">
-              • A Google Calendar invitation has been attached to your calendar.
+              {"A Google Calendar invitation was dispatched." if calendar_invitation_sent else "Contact reception for calendar invitation details."}
             </p>
             <p style="margin: 0 0 20px 0; font-size: 12px; color: #78716c;">
               • For any reschedule or urgent queries, contact reception at <strong>{hospital_phone}</strong> or reply to this email.

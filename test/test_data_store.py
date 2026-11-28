@@ -22,6 +22,9 @@ class TestDataStore(unittest.TestCase):
         test_path = BACKEND_DIR / "data" / self.test_file
         if test_path.exists():
             test_path.unlink()
+        lock_path = test_path.with_name(f"{test_path.name}.lock")
+        if lock_path.exists():
+            lock_path.unlink()
 
     def test_concurrent_writes(self):
         def worker(worker_id: int):

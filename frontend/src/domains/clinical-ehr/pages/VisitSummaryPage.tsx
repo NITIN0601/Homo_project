@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
-import { useApp, MEDICINE_CATALOGUE } from "@app/store";
+import { useAuth, useCart, useClinical, useNavigation, MEDICINE_CATALOGUE } from "@app/store";
 import { useHospital } from "@core/tenancy";
 import type { VisitSummaryRecord, ConsultationInvoice } from "@core/types";
 import { HOSPITAL } from "../../../core/config";
@@ -16,39 +16,19 @@ import { PayConsultationModal } from "../../billing-finance";
 import { PaymentSubmittedModal } from "../../billing-finance";
 import { ReceiptModal } from "../../billing-finance";
 
+const EMPTY_VISITS: VisitSummaryRecord[] = [];
+
 export const VisitSummaryPage: React.FC = () => {
-  const { state, addToCart, navigateTo, openAuthModal, updatePatientMedicalFile } = useApp();
-  const { authUser, visitSummaries, consultationInvoices } = state;
+  const { authUser, openAuthModal } = useAuth();
+  const { addToCart } = useCart();
+  const { visitSummaries, consultationInvoices, updatePatientMedicalFile } = useClinical();
+  const { navigateTo } = useNavigation();
   const hospital = useHospital();
   const { tenant, facilityLabelLower } = hospital;
 
-  const patientId = authUser?.id || "usr-001";
-  const medicalFile = visitSummaries[patientId] || {
-    patientId: patientId,
-    patientName: authUser?.name || "John Doe (Demo Patient)",
-    age: 34,
-    gender: "Male",
-    bloodGroup: "O+",
-    knownAllergies: ["Dust Mites", "Penicillin"],
-    medicalHistory: ["Chronic Dyspepsia since 2024", "Trauma Soreness", "Constitutional Rash"],
-    visits: [
-      {
-        id: "vis-101",
-        visitDate: "Sep 15, 2026",
-        doctorName: tenant.features.displayDoctorDetails !== false ? (tenant?.doctor?.title || HOSPITAL.DOCTOR_TITLE) : "Attending Homoeopathic Physician",
-        hospitalBranch: HOSPITAL.BRANCHES.TELE,
-        chiefDiagnosis: "Acute Dyspepsia with Post-Exercise Muscle Fatigue",
-        symptomsObserved: ["Bloating post meals", "Hamstring strain", "Acidity after coffee"],
-        prescribedRemedies: [
-          { medicineId: "m1", medicineName: "Arnica Montana", potency: "30C", dosage: "4 globules twice daily after meals", duration: "10 days" },
-          { medicineId: "m3", medicineName: "Nux Vomica", potency: "30C", dosage: "4 drops post dinner", duration: "7 days" },
-        ],
-        clinicalNotes: "Patient reports improvement in indigestion. Prescribed Arnica 30C for muscular soreness post marathon training. Nux Vomica 30C added for hyperacidity.",
-        lifestyleAdvice: "Avoid caffeine after 6 PM. Drink warm water post meals.",
-        followUpDate: "Oct 15, 2026",
-      },
-    ],
-  };
+  const patientId = authUser?.id || "";
+  const medicalFile = visitSummaries[patientId];
+  const visits = medicalFile?.visits ?? EMPTY_VISITS;
 
   // Modals state
   const [viewJsonModalVisit, setViewJsonModalVisit] = useState<VisitSummaryRecord | null>(null);
@@ -185,7 +165,7 @@ export const VisitSummaryPage: React.FC = () => {
         icon: "🩺",
         badge: (
           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${activePortalTab === "records" ? "bg-white/20 text-white" : "bg-stone-200 text-stone-700"}`}>
-            {medicalFile.visits.length} {medicalFile.visits.length === 1 ? "Visit" : "Visits"}
+            {visits.length} {visits.length === 1 ? "Visit" : "Visits"}
           </span>
         ),
       });
@@ -217,13 +197,13 @@ export const VisitSummaryPage: React.FC = () => {
         icon: "📝",
         badge: (
           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${activePortalTab === "feedback" ? "bg-white/20 text-white" : "bg-purple-100 text-purple-800"}`}>
-            {medicalFile.visits[0]?.followUpDate ? `Due ${medicalFile.visits[0].followUpDate}` : "Active"}
+            {visits[0]?.followUpDate ? `Due ${visits[0].followUpDate}` : "Active"}
           </span>
         ),
       });
     }
     return list;
-  }, [tenant.features, activePortalTab, medicalFile.visits, pendingInvoices, processingInvoices, paidInvoices, totalPendingINR]);
+  }, [tenant.features, activePortalTab, visits, pendingInvoices, processingInvoices, paidInvoices, totalPendingINR]);
 
   // Synchronize active tab if current tab is disabled by admin customization
   useEffect(() => {
@@ -314,7 +294,7 @@ export const VisitSummaryPage: React.FC = () => {
       {/* ── Patient Portal Tab Content Wrapped with Fault Isolation ── */}
       <DashboardErrorBoundary dashboardName="Patient Portal" tabName={activePortalTab}>
         {/* ── TAB 1: MEDICAL RECORDS & CLINICAL HISTORY ──────────────────── */}
-        {activePortalTab === "records" && tenant.features.enablePatientMedicalRecords !== false && (
+        {activePortalTab === "records" && tenant.features.enablePatientMedicalRecords !== false && (medicalFile ? (
           <MedicalRecordsTab
             medicalFile={medicalFile}
             patientId={patientId}
@@ -322,7 +302,7 @@ export const VisitSummaryPage: React.FC = () => {
             onViewJsonModalVisit={(v) => setViewJsonModalVisit(v)}
             onOrderRemedy={handleOrderRemedy}
           />
-        )}
+        ) : <p className="text-sm text-stone-600">No medical record is available for your account.</p>)}
 
         {/* ── TAB 2: BILLING & PAYMENT HISTORY ──────────────────── */}
         {activePortalTab === "payments" && tenant.features.enableBillingHistory !== false && (
@@ -340,14 +320,14 @@ export const VisitSummaryPage: React.FC = () => {
         )}
 
         {/* ── TAB 3: POST-CONSULTATION FOLLOW-UP & PATIENT FEEDBACK ─────────── */}
-        {activePortalTab === "feedback" && tenant.features.enableFollowupFeedback !== false && (
+        {activePortalTab === "feedback" && tenant.features.enableFollowupFeedback !== false && (medicalFile ? (
           <PatientFeedbackTab
             medicalFile={medicalFile}
             patientId={patientId}
             onTabSwitch={handleTabSwitch}
             navigateTo={navigateTo}
           />
-        )}
+        ) : <p className="text-sm text-stone-600">No medical record is available for follow-up.</p>)}
       </DashboardErrorBoundary>
 
       {/* ── MODALS ── */}
@@ -372,7 +352,7 @@ export const VisitSummaryPage: React.FC = () => {
         onClose={() => setViewingReceiptInvoice(null)}
       />
 
-      <EditPatientProfileModal
+      {medicalFile && <EditPatientProfileModal
         isOpen={isEditPatientModalOpen}
         onClose={() => setIsEditPatientModalOpen(false)}
         patientId={patientId}
@@ -383,7 +363,7 @@ export const VisitSummaryPage: React.FC = () => {
         initialAllergies={medicalFile.knownAllergies || []}
         initialHistory={medicalFile.medicalHistory || []}
         onSave={(data) => updatePatientMedicalFile(patientId, data)}
-      />
+      />}
     </div>
   );
 };

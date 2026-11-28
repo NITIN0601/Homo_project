@@ -168,6 +168,13 @@ export const PATIENT_PORTAL_FEATURES: readonly FeatureDefinition[] = [
     category: "patient",
   },
   {
+    key: "enableCustomerPayments",
+    label: "Patient Payment Access",
+    description: "Allows patients to initiate payment for their invoices",
+    icon: "💳",
+    category: "patient",
+  },
+  {
     key: "enableFollowupFeedback",
     label: "Follow-up & Progress Submissions",
     description: "Enables post-consultation patient symptom review and progress report submissions",

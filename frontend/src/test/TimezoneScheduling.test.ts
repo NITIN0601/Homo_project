@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   getLocalizedSlotsForDate,
   isUserSlotPassed,
@@ -13,6 +13,8 @@ import {
 } from "../domains/scheduling/engine/schedulingEngine";
 
 describe("Internal Doctor Availability & Local Timezone Mapping Engine", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-15T00:00:00Z")); });
+  afterEach(() => vi.useRealTimers());
   it("maps hospital IST schedule strictly to Asia/Kolkata local date without dual clock", () => {
     const slots = getLocalizedSlotsForDate("2026-11-15", "Asia/Kolkata");
     // Hospital has 6 morning slots (10:00-12:30) + 5 evening slots (17:30-19:30) = 11 total slots

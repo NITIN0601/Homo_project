@@ -11,7 +11,7 @@ from core.config import settings
 from core.security import (
     get_current_user,
     get_current_user_optional,
-    require_admin_role,
+    require_permission,
     scope_items_to_patient_or_admin,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -41,6 +41,8 @@ async def list_invoices_endpoint(
     offset: int = Query(0, ge=0),
     user: dict[str, Any] | None = Depends(get_current_user_optional),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Invoice reads require tenant-scoped durable billing storage.")
     all_invoices = get_all_invoices()
     hospital_id = getattr(request.state, "hospital_id", None)
     scoped = scope_items_to_patient_or_admin(
@@ -48,6 +50,7 @@ async def list_invoices_endpoint(
         user,
         id_fields=("patientId", "patientEmail"),
         hospital_id=hospital_id,
+        required_permission="billing.read",
     )
     return scoped[offset : offset + limit]
 
@@ -56,14 +59,24 @@ async def list_invoices_endpoint(
 async def create_invoice_endpoint(
     request: Request,
     payload: CreateConsultationInvoiceRequest,
-    user: dict[str, Any] = Depends(require_admin_role),
+    user: dict[str, Any] = Depends(require_permission("billing.manage", allow_super_admin=True)),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Invoice creation is unavailable until durable tenant-scoped billing storage is configured.")
     data = payload.model_dump(exclude_none=True)
     if not data.get("id"):
         data["id"] = f"INV-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
 
     # Resolve currency, symbol, and hospital scope dynamically from onboarded hospital
-    hospital_id = data.get("hospital_id") or getattr(request.state, "hospital_id", None) or user.get("hospital_id")
+    requested_hospital = data.get("hospital_id")
+    if user.get("role") != "super_admin":
+        hospital_id = user.get("hospital_id")
+        if not isinstance(hospital_id, str) or not hospital_id.strip():
+            raise HTTPException(status_code=403, detail="Partner tenant is not assigned.")
+        if requested_hospital and requested_hospital != hospital_id:
+            raise HTTPException(status_code=403, detail="Cannot create an invoice for another partner.")
+    else:
+        hospital_id = requested_hospital or getattr(request.state, "hospital_id", None) or user.get("hospital_id")
     hospital = get_hospital(hospital_id)
     if not data.get("currency"):
         data["currency"] = hospital.get("currency") or "INR"
@@ -79,9 +92,20 @@ async def create_invoice_endpoint(
 async def update_invoice_endpoint(
     invoice_id: str,
     payload: UpdateConsultationInvoiceRequest,
-    user: dict[str, Any] = Depends(require_admin_role),
+    user: dict[str, Any] = Depends(require_permission("billing.manage", allow_super_admin=True)),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Invoice updates are unavailable until durable tenant-scoped billing storage is configured.")
+    target = next((item for item in get_all_invoices() if item.get("id") == invoice_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    if user.get("role") != "super_admin" and (
+        target.get("hospital_id") or target.get("hospitalId")
+    ) != user.get("hospital_id"):
+        raise HTTPException(status_code=403, detail="Invoice belongs to another partner.")
     data = payload.model_dump(exclude_none=True)
+    if user.get("role") != "super_admin" and data.get("hospital_id") not in (None, user.get("hospital_id")):
+        raise HTTPException(status_code=403, detail="Cannot move an invoice to another partner.")
     updated = update_invoice(invoice_id, data)
     if not updated:
         raise HTTPException(status_code=404, detail="Invoice not found")
@@ -108,6 +132,8 @@ async def list_orders_endpoint(
     offset: int = Query(0, ge=0),
     user: dict[str, Any] | None = Depends(get_current_user_optional),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Order reads require tenant-scoped durable fulfillment storage.")
     all_orders = get_all_orders()
     hospital_id = getattr(request.state, "hospital_id", None)
     scoped = scope_items_to_patient_or_admin(
@@ -115,6 +141,7 @@ async def list_orders_endpoint(
         user,
         id_fields=("customerEmail", "patientEmail", "userId"),
         hospital_id=hospital_id,
+        required_permission="orders.read",
     )
     return scoped[offset : offset + limit]
 
@@ -125,9 +152,27 @@ async def create_order_endpoint(
     payload: CreateOrderRequest,
     user: dict[str, Any] = Depends(get_current_user),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Order creation is unavailable until durable tenant-scoped fulfillment storage is configured.")
     data = payload.model_dump(exclude_none=True)
+    role = user.get("role")
+    if role == "staff":
+        permissions = user.get("permissions")
+        if not isinstance(permissions, list) or "orders.manage" not in permissions:
+            raise HTTPException(status_code=403, detail="Tenant permission 'orders.manage' is required.")
+        tenant_id = user.get("hospital_id")
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise HTTPException(status_code=403, detail="Partner tenant is not assigned.")
+        requested_tenant = data.get("hospital_id") or data.get("hospitalId")
+        if requested_tenant and requested_tenant != tenant_id:
+            raise HTTPException(status_code=403, detail="Cannot create an order for another partner.")
+        data["hospital_id"] = tenant_id
+    elif role == "admin":
+        data.setdefault("hospital_id", user.get("hospital_id"))
+    elif role not in ("patient", "super_admin"):
+        raise HTTPException(status_code=403, detail="Order creation is not permitted for this account.")
     # HIPAA / Integrity guard: Non-admin patients can only place orders under their own email
-    if user.get("role") == "patient":
+    if role == "patient":
         user_email = user.get("email")
         if user_email:
             data["customerEmail"] = user_email
@@ -148,13 +193,19 @@ async def create_order_endpoint(
 @router.get("/consultation-invoices/{invoice_id}/export", summary="Export print-ready clinical invoice")
 async def export_invoice_html(
     invoice_id: str,
-    user: dict[str, Any] = Depends(require_admin_role),
+    user: dict[str, Any] = Depends(require_permission("billing.read", allow_super_admin=True)),
 ):
     """Generates a print-ready, CSS-styled HTML clinical invoice with proper print margins."""
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Invoice export is unavailable until durable tenant-scoped billing storage is configured.")
     all_invoices = get_all_invoices()
     target = next((inv for inv in all_invoices if inv.get("id") == invoice_id), None)
     if not target:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    if user.get("role") != "super_admin" and (
+        target.get("hospital_id") or target.get("hospitalId")
+    ) != user.get("hospital_id"):
+        raise HTTPException(status_code=403, detail="Invoice belongs to another partner.")
 
     hospital = get_hospital(target.get("hospital_id"))
     hosp_name = hospital.get("name", settings.HOSPITAL_NAME)

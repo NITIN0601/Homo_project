@@ -1,11 +1,10 @@
 import React from "react";
-import { useApp } from "@app/store";
+import { useCart } from "@app/store";
 import { formatINR } from "../../../shared/utils/format";
 import { Modal, Button } from "../../../shared/ui";
 
 export const TrackingModal: React.FC = () => {
-  const { state, closeTrackingModal } = useApp();
-  const { trackingModalOrder: order } = state;
+  const { trackingModalOrder: order, closeTrackingModal } = useCart();
 
   return (
     <Modal
