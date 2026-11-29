@@ -1,43 +1,15 @@
-import { apiFetch, USE } from "../../../core/api/client/httpClient";
+import { USE_MOCK_DATA } from "../../../core/config";
 
 /**
  * ─── Clinical Media Object Storage Service ──────────────────────────────────
- * Uploads prescription images and documents to backend object storage (S3 / Supabase Storage),
- * returning light reference URLs instead of serializing multi-megabyte base64 strings into
- * React state and localStorage (defending against QuotaExceededError).
+ * Demo-only placeholder references. No media bytes are stored.
  */
 export const clinicalStorageService = {
-  uploadClinicalImage: async (fileOrDataUri: File | Blob | string, patientId: string): Promise<string> => {
-    // If backend is active, upload multipart to object storage
-    if (USE) {
-      try {
-        const formData = new FormData();
-        if (typeof fileOrDataUri === "string") {
-          // Convert data URI to blob
-          const res = await fetch(fileOrDataUri);
-          const blob = await res.blob();
-          formData.append("file", blob, `rx_${patientId}_${Date.now()}.jpg`);
-        } else {
-          formData.append("file", fileOrDataUri);
-        }
-        formData.append("patientId", patientId);
-
-        const uploadRes = await apiFetch<{ url: string; fileId: string }>("/clinical-storage/upload", {
-          method: "POST",
-          body: formData,
-        });
-
-        if (uploadRes?.url) {
-          return uploadRes.url;
-        }
-      } catch (err) {
-        if (import.meta.env.DEV) {
-          console.warn("[ClinicalStorage] Remote object storage upload fallback:", err);
-        }
-      }
+  uploadClinicalImage: async (_fileOrDataUri: File | Blob | string, patientId: string): Promise<string> => {
+    if (!USE_MOCK_DATA) {
+      throw new Error("Clinical media storage is unavailable until secure storage and patient access are verified.");
     }
 
-    // In local sandbox / mock mode, return light resource identifier instead of massive base64
     const mediaId = `rx_obj_${patientId}_${Date.now().toString(36)}`;
     return `/media/prescriptions/${mediaId}.jpg`;
   },

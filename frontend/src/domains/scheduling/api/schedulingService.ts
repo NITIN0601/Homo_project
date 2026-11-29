@@ -1,6 +1,8 @@
 import { apiFetch, USE } from "../../../core/api/client/httpClient";
 import type { BookedAppointment, BlockedCalendarDate, ContinuityPreferenceResponse, SchedulingAvailabilityResponse } from "@core/types";
 import { getSelectedTenantId } from "../../../core/tenancy/identity/tenantResolver";
+import { USE_MOCK_DATA } from "../../../core/config";
+import { demoScheduling } from "./demoScheduling";
 
 export interface BookingPolicies {
   hospital_id: string;
@@ -16,9 +18,41 @@ export interface BookingPolicyAcceptance {
   privacy_accepted: boolean;
 }
 
+export interface BookingRequest {
+  user_email: string;
+  user_name: string;
+  start_time: string;
+  end_time: string;
+  summary?: string;
+  description?: string;
+  user_phone?: string;
+  phone?: string;
+  patient_id?: string;
+  hospital_id?: string;
+  doctor_id?: string;
+  calendar_id?: string;
+  continuity_status?: string;
+  hospital_date?: string;
+  hospital_slot?: string;
+  user_date?: string;
+  user_time?: string;
+  user_timezone?: string;
+  consultation_type?: string;
+  policy_acceptance?: BookingPolicyAcceptance;
+}
+
+export interface BookingResult {
+  status: string;
+  message: string;
+  appointment: BookedAppointment;
+  calendar_event?: Record<string, unknown>;
+  email_delivery?: Record<string, unknown>;
+}
+
 export const schedulingService = {
   appointments: {
     getBookingPolicies: (hospitalId: string, signal?: AbortSignal) =>
+      USE_MOCK_DATA ? demoScheduling.getBookingPolicies(hospitalId) :
       apiFetch<BookingPolicies>(`/hospitals/${encodeURIComponent(hospitalId)}/booking-policies`, {
         signal, cache: "no-store",
       }),
@@ -32,35 +66,9 @@ export const schedulingService = {
         offset += page.length;
       }
     },
-    book: async (payload: {
-      user_email: string;
-      user_name: string;
-      start_time: string;
-      end_time: string;
-      summary?: string;
-      description?: string;
-      user_phone?: string;
-      phone?: string;
-      patient_id?: string;
-      hospital_id?: string;
-      doctor_id?: string;
-      calendar_id?: string;
-      continuity_status?: string;
-      hospital_date?: string;
-      hospital_slot?: string;
-      user_date?: string;
-      user_time?: string;
-      user_timezone?: string;
-      consultation_type?: string;
-      policy_acceptance?: BookingPolicyAcceptance;
-    }) => {
-        return apiFetch<{
-          status: string;
-          message: string;
-          appointment: BookedAppointment;
-          calendar_event?: Record<string, unknown>;
-          email_delivery?: Record<string, unknown>;
-        }>("/book-appointment", {
+    book: async (payload: BookingRequest): Promise<BookingResult> => {
+        if (USE_MOCK_DATA) return demoScheduling.book(payload);
+        return apiFetch<BookingResult>("/book-appointment", {
           method: "POST",
           body: JSON.stringify(payload),
         });
@@ -84,6 +92,7 @@ export const schedulingService = {
     getAssignableDoctors: (id: string) =>
       apiFetch<SchedulingAvailabilityResponse["slots"][number]>(`/appointments/${encodeURIComponent(id)}/available-doctors`),
     getAvailability: (hospitalId: string, date: string, doctorId?: string, signal?: AbortSignal) => {
+      if (USE_MOCK_DATA) return demoScheduling.getAvailability(hospitalId, date, doctorId);
       const params = new URLSearchParams({ hospital_id: hospitalId, date, days: "3",
         ...(doctorId ? { doctor_id: doctorId } : {}) });
       return apiFetch<SchedulingAvailabilityResponse>(`/scheduling/availability?${params}`, { signal });
@@ -94,6 +103,7 @@ export const schedulingService = {
       date?: string,
       slot?: string
     ): Promise<ContinuityPreferenceResponse | null> => {
+        if (USE_MOCK_DATA) return demoScheduling.checkContinuityPreference(hospitalId);
         const params = new URLSearchParams({
           identifier: identifier || "",
           ...(hospitalId ? { hospital_id: hospitalId } : {}),

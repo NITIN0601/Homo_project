@@ -84,6 +84,7 @@ class TestClinicalAccessScope(unittest.TestCase):
             self.assertEqual(response.status_code, 404)
 
     def test_real_recordings_and_prescription_upload_are_unavailable(self):
+        self.user["permissions"] = ["clinical.records.read", "clinical.records.manage"]
         with patch("routes.clinical_records.settings.USE_MOCK_DATA", False), \
              patch("routes.clinical_records.verify_access_token", return_value=self.user), \
              patch("routes.clinical_records.save_visit_summary") as save:

@@ -4,6 +4,7 @@ import { formatDateISO } from "../../../shared/utils/format";
 import { Modal, Input, Select, Textarea, Button, Badge } from "../../../shared/ui";
 import { validateClinicalFile } from "../../../shared/utils/fileValidation";
 import { auditService } from "../../../core/observability";
+import { USE_MOCK_DATA } from "../../../core/config";
 
 interface ClinicalMediaUploadModalProps {
   isOpen: boolean;
@@ -104,6 +105,7 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!USE_MOCK_DATA) return;
     if (!title.trim()) return;
 
     let finalUrl = previewUrl;
@@ -172,6 +174,7 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
             form="clinical-media-upload-form"
             variant="primary"
             size="sm"
+            disabled={!USE_MOCK_DATA}
             className="bg-teal-700 hover:bg-teal-800 text-white font-black"
           >
             <span>✓</span> Attach to Patient File
@@ -180,6 +183,11 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
       }
     >
       <form id="clinical-media-upload-form" onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 text-xs">
+        {!USE_MOCK_DATA ? (
+          <div role="alert">Clinical media attachment is unavailable until secure storage and patient access are verified.</div>
+        ) : (
+          <>
+        <div role="status">Demo only: attachments and recordings are simulated and are not stored as clinical media.</div>
         <Select
           label="Target Patient Profile *"
           value={targetPatientId}
@@ -323,6 +331,8 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
           onChange={(e) => setNotes(e.target.value)}
           placeholder="e.g. Red edges on tongue, dry mouth with thirst for small quantities of water…"
         />
+          </>
+        )}
       </form>
     </Modal>
   );

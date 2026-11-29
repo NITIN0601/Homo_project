@@ -1,62 +1,19 @@
-# Phase 5: Dynamic Tenant Customization & Scalability Architecture
+# Phase 5: Tenant Customization
 
-## 1. Executive Summary
-This document specifies the enterprise multi-tenant architecture and dynamic customization capabilities of the platform, detailing how multiple hospitals, multi-physician rosters, custom branding, and per-tenant feature gates operate in a decoupled, zero-regression environment.
+**Status reviewed:** 2026-11-27 — tenant branding/customization UI exists; production-grade provisioning and capability enforcement are not verified.
 
----
+## Current state
 
-## 2. Multi-Hospital & Multi-Doctor Scalability Assessment
+Tenant configuration, branding, hospital/doctor profile screens, and feature-toggle UI are present. Some API paths support metadata and onboarding. A theme or feature flag only changes presentation/configuration; it does not grant access or prove that a provider or backend capability is connected.
 
-### Is the codebase currently architecturally scalable for multi-hospital, multi-doctor without rewrites?
-**Yes.** The system was refactored with enterprise-grade decoupling:
+Production persistence, transactional tenant onboarding, staff account provisioning, complete tenant authorization, and provider-backed modules remain unverified or incomplete. No default credentials should be documented or created.
 
-1. **Tenant Isolation via Dual Resolution (Domain + JWT)**:
-   - **Public Unauthenticated Visits**: Resolved dynamically via domain/subdomain (`window.location.hostname` parsed in `tenantResolver.ts`).
-   - **Authenticated Patient/Doctor Visits**: Resolved via `user.hospital_id` or `user.tenantId` in JWT claims.
-   - **Cross-Hospital Patient Separation**: Even if Patient X visits Hospital A (`agastya`) and Hospital B (`apollo`), their appointments, medical records, and prescriptions remain strictly partitioned by `hospital_id` in both Postgres/Supabase tables and the backend security scoping wall (`scope_items_to_patient_or_admin`). Records are never merged across hospitals.
+## Extension checklist
 
-2. **Multi-Doctor Clinical Scalability**:
-   - `HospitalTenantConfig` encapsulates both the primary physician (`doctor: HospitalDoctor`) and the full clinic physician roster (`doctors?: HospitalDoctor[]`).
-   - Appointment slots, case notes, and prescriptions store `doctor_id` alongside `hospital_id`, allowing a hospital to employ 1 doctor or 50 doctors without altering the scheduling or EHR engine.
+1. Define the tenant-owned setting and its authoritative persistence location.
+2. Enforce tenant and capability authorization in the backend.
+3. Return typed errors for invalid, unavailable, or unauthorized changes.
+4. Verify save/reload behavior and cross-tenant denial with synthetic data.
+5. Update [wiring status](../WIRING_AND_DATA_FLOW.md), API contracts, and database docs.
 
-3. **Custom Branding & Typography (Zero Hardcoding)**:
-   - Dynamic CSS Custom Properties (`--brand-primary`, `--brand-primary-dark`, `--brand-accent`, `--radius-card`, `--radius-button`, `--font-sans`) are injected into the HTML root by `ThemeProvider.tsx`.
-   - Modals, buttons, cards, headers, footers, logos, and banners derive styling and content dynamically from `useTenant()`.
-
----
-
-## 3. Dynamic Admin Customization Tab
-
-Administrators can navigate to the **Customization Tab** (`#admin-dashboard` -> `⚙️ Customization` or `/admin/customization`) to control:
-
-### A. Feature Entitlements & Customer View Visibility
-- **Customer Payment Portal & Online Settlement (`enableCustomerPayments`)**:
-  - *Enabled*: Customers can pay via instant Google Pay/UPI, Credit/Debit cards, or NetBanking.
-  - *Disabled* (e.g. Tenant A wanting offline reception billing): The payment options in the cart and visit summaries are hidden, replaced by an in-clinic reception billing notice.
-- **Customer Raw JSON Case Record View (`enableRawCaseJson`)**:
-  - *Enabled*: Patients can view and copy the raw Classical Homeopathy JSON schema.
-  - *Disabled (Default)*: Hidden for patients so they only see human-friendly prescriptions, avoiding technical developer clutter.
-- **Telemedicine & Video Consultations (`enableTelemedicine`)**
-- **Dispensary & Medicine Courier Ordering (`enableECommerce`)**
-- **Prescription OCR & AI Scan (`enablePrescriptionScan`)**
-- **Clinical Voice Studio AI Transcription (`enableVoiceStudio`)**
-
-### B. Hospital & Clinic Information
-- Hospital Name, Short Name, Tagline
-- Official Phone, Email, and Physical Clinic Address
-
-### C. Doctor Profile & Bio
-- Doctor Name, Official Title, Registration Number, Years of Experience, Academic Degrees, and Physician Biography
-
-### D. Media Assets
-- Clinic Logo URL & Header Banner URL with live color palette tokens preview.
-
----
-
-## 4. Appointment Booking Infinite Reload Bug Resolution
-- **Root Cause**: `AppContext.tsx` synchronization `useEffect` included state dependencies (`state.appointments`, `state.blockedDates`, etc.) in its dependency array. Dispatches triggered during polling re-ran the effect cleanup and fetch immediately, resulting in a continuous re-render loop. Additionally, `TimeSlotGrid` received an unmemoized callback.
-- **Resolution**:
-  1. Utilized a synchronized `stateRef` in `AppContext.tsx` so `syncFromServer()` accesses current state without triggering effect re-execution.
-  2. Changed `useEffect` dependency to `[]` (mount only), relying on a steady 15s interval, focus events, and cross-tab storage events.
-  3. Stabilized `onSelectSlot` in `AppointmentsPage.tsx` with `useCallback` and wrapped within `useRef` inside `TimeSlotGrid`.
-
+Do not represent this phase as a completed scalable multi-hospital deployment.

@@ -54,6 +54,16 @@ describe("guest booking policies", () => {
     expect(container.querySelector<HTMLInputElement>("input")?.disabled).toBe(true);
   });
 
+  it("links to the clinic policy pages without replacing the booking form or accepting policies", async () => {
+    await act(async () => root.render(<BookingPolicies hospitalId="clinic-a" onChange={onChange} />));
+    const links = Array.from(container.querySelectorAll<HTMLAnchorElement>("a"));
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["/terms", "/privacy-policy"]);
+    expect(links.every((link) => link.target === "_blank" && link.rel === "noopener noreferrer")).toBe(true);
+    expect(links.every((link) => link.textContent?.includes("opens in a new tab"))).toBe(true);
+    expect(Array.from(container.querySelectorAll<HTMLInputElement>("input")).every((input) => !input.checked && input.disabled)).toBe(true);
+    expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+
   it("shows loading failures and permits retry", async () => {
     requests.getBookingPolicies.mockRejectedValueOnce(new Error("Policies unavailable"));
     await act(async () => root.render(<BookingPolicies hospitalId="clinic-a" onChange={onChange} />));

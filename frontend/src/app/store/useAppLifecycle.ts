@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Dispatch } from "react";
 import type { AppAction, AppState, BookedAppointment } from "@core/types";
-import { STORAGE_KEYS } from "../../core/config";
+import { STORAGE_KEYS, USE_MOCK_DATA } from "../../core/config";
 import { api } from "@app/api/apiServiceFacade";
 import { getSelectedTenantId } from "../../core/tenancy/identity/tenantResolver";
 import {
@@ -61,6 +61,10 @@ export function useAppDataSync(
     };
 
     window.addEventListener("storage", onStorage);
+
+    if (USE_MOCK_DATA) {
+      return () => window.removeEventListener("storage", onStorage);
+    }
 
     let active = true;
     let pollTimer: number | null = null;
@@ -240,6 +244,7 @@ export function useAppTimezone(
   const [clockTick, setClockTick] = useState(0);
 
   useEffect(() => {
+    if (USE_MOCK_DATA) return;
     let active = true;
     void api.geo.detect().then((geo) => {
       if (active && geo?.timezone && geo.timezone !== userTimezone) {

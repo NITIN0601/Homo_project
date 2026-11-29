@@ -1,4 +1,5 @@
 import { USE } from "../../../core/api/client/httpClient";
+import { USE_MOCK_DATA } from "../../../core/config";
 import type { ConsultationInvoice } from "@core/types";
 
 export interface PaymentInitiationParams {
@@ -42,7 +43,7 @@ export class PaymentFailedError extends Error {
 export const paymentGatewayService = {
   async processPayment(params: PaymentInitiationParams): Promise<PaymentGatewayResult> {
     const { paymentMethod, selectedBank } = params;
-    if (USE) {
+    if (USE || !USE_MOCK_DATA) {
       throw new PaymentFailedError("Online payments are unavailable until server-side payment verification is configured.");
     }
 

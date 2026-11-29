@@ -1,147 +1,43 @@
-# Developer Cheatsheet: Where to Touch the Code
-**Platform:** Enterprise Multi-Hospital Healthcare & EHR Platform (Homo_project)
+# Developer Cheatsheet
 
-When you need to make modifications or add new features, use this reference guide to locate the exact single source of truth (SSOT) files to edit.
+**Reviewed:** 2026-11-27
+**Project status:** Development prototype. See [current architecture](ARCHITECTURE.md) and [wiring status](WIRING_AND_DATA_FLOW.md) before extending a workflow.
 
----
+## Where code lives
 
-## 1. Quick Directory Reference
+| Area | Current path | Responsibility |
+|---|---|---|
+| Frontend app | `frontend/src/app/` | Composition, routes, providers, layout, application state |
+| Frontend shared platform | `frontend/src/core/` | API transport/contracts, tenancy, security, timezone, config, observability |
+| Frontend business domains | `frontend/src/domains/` | `iam-auth`, `tenant-governance`, `scheduling`, `clinical-ehr`, `dispensary-pharmacy`, `billing-finance`, `patient-engagement` |
+| Shared frontend UI | `frontend/src/shared/` | Reusable UI, forms, hooks, and utilities |
+| Synthetic fixtures | `frontend/src/mocks/` | Mock-mode data only; never production accounts or records |
+| Backend application | `backend/main.py` | One FastAPI app; mounts domain routers under `/api/v1` |
+| Backend HTTP contracts | `backend/routes/`, `backend/schemas/` | Route handlers and request/response models |
+| Backend domain logic | `backend/services/` | Persistence and integration services |
+| Database | `db/schema.sql`, `db/migrations/` | SQL definitions; not proof of deployed schema or runtime usage |
 
-```
-Homo_project/
-├── frontend/                          # Frontend (Vite + React 19 + TypeScript + FSD)
-│   ├── src/
-│   │   ├── app/                       # Application entry, providers, AppContext SSOT reducer
-│   │   ├── entities/                  # Domain contracts (appointment, invoice, patient, session)
-│   │   ├── features/                  # User flows (auth, booking-wizard, admin-dashboard)
-│   │   ├── pages/                     # Route-level views (HomePage, AdminDashboard, SuperAdminDashboard)
-│   │   ├── shared/                    # Reusable UI primitives, typed API client (api.ts), utils
-│   │   ├── data/mocks/                # Isolated mock fixtures (medicines, accounts, inventory, visits)
-│   │   └── types/                     # Shared TypeScript domain interfaces
-│   └── package.json                   # Frontend dependencies & scripts
-│
-├── backend/                           # Backend (FastAPI + Python 3.14)
-│   ├── main.py                        # Gateway mounting domain routers, rate limiters, & audit middleware
-│   ├── core/                          # Cross-cutting infrastructure
-│   │   ├── config.py                  # Pydantic Settings, environment variables, startup guards
-│   │   ├── security.py                # Password hashing, JWT signing, PHI isolation wall, RBAC
-│   │   ├── audit.py                   # AuditTraceMiddleware, 20MB rotating log handler
-│   │   └── dependencies.py            # slowapi limiter, auth dependencies
-│   ├── routes/                        # Domain Vertical Slices (Thin HTTP Controllers)
-│   │   ├── hospital.py                # Multi-hospital provisioning, doctor management, dev mode
-│   │   ├── auth.py                    # Login, CSPRNG OTP, scoped invites (/join?token=)
-│   │   ├── scheduling.py              # InterProcessLock booking, slot locking, Google Calendar sync
-│   │   ├── clinical_records.py        # Patient EHR, audio dictation, AI scribe, JEV model
-│   │   ├── dispensary.py              # Remedy inventory, restock transactions
-│   │   ├── billing.py                 # Invoices, orders, offline bank UTR reconciliation
-│   │   ├── communications.py          # WhatsApp Cloud API, Resend email confirmations
-│   │   └── telemetry.py               # Incident ingestion, crash telemetry, admin alerts
-│   ├── services/                      # Low-level business logic & external connectors
-│   │   ├── hospital_service.py        # Hospital metadata & branding SSOT
-│   │   ├── doctor_service.py          # Doctor profile & roster management
-│   │   ├── auth_service.py            # Account registration & credential verification
-│   │   ├── data_store.py              # InterProcessLock & atomic JSON persistence SSOT
-│   │   ├── supabase_service.py        # PostgREST connector & atomic fallback storage
-│   │   └── ai_service.py              # LLM integration & prompt engineering
-│   ├── shared/
-│   │   └── http_pool.py               # Singleton httpx.AsyncClient connection pool
-│   └── data/                          # Multi-tenant datastores & fallback records
-│       ├── hospitals.json             # Hospital tenant registry (branding, contact, features)
-│       ├── doctors.json               # Doctor directory scoped by hospital_id
-│       ├── hospital_accounts.json     # User credential accounts
-│       └── audit_traces.jsonl         # Bounded rotating audit trail (capped at 2GB)
-│
-├── db/                                # Canonical Relational Database
-│   ├── schema.sql                     # PostgreSQL schema with multi-tenant hospital_id indexes
-│   └── seeds/                         # Initial seeds & default hospital records
-├── test/                              # Unified Test Suite (Unit, Concurrency, Security)
-└── infra/                             # Docker Compose, Kong, & Nginx reverse proxy configs
-```
+Use the [repository hierarchy](../FILE_HIERARCHY.md) for a maintained overview. Do not copy user or patient data from `backend/data/` into source control.
 
----
+## Add or change an end-to-end feature
 
-## 2. Common Engineering Tasks & Exact Touchpoints
+1. Select the owning frontend domain and define the user flow and failure states.
+2. Add a typed domain API method using the shared authenticated transport where applicable. Avoid direct `fetch()` unless the transport difference is intentional and tested.
+3. Implement or update backend schema, route, authorization, service, and persistence behavior. Register new routers in `backend/main.py`.
+4. Confirm the authoritative store, tenant ownership rules, and migration behavior. Do not convert errors into empty/success-shaped demo responses.
+5. Add focused tests for success, validation, unauthorized and wrong-tenant access, plus relevant dependency failures.
+6. Update the [wiring matrix](WIRING_AND_DATA_FLOW.md), [API guide](API_TESTING_GUIDE.md), and database guide if schema/setup changed.
+7. Verify frontend tests/build/boundaries and backend tests in the supported dependency environment.
 
-### Task 1: Adding or Customizing a Hospital Tenant
-- **Dynamic Provisioning (Super Admin UI)**:
-  - Log in as Super Admin (`super@example.com` / `super123`) and navigate to the Super Admin Dashboard.
-  - Enter hospital details (Name, Domain/Subdomain, Address, Contact, Brand Colors, and Feature Flags).
-  - Submits to `POST /api/v1/hospitals`, which atomically registers the tenant in `backend/data/hospitals.json`.
-- **Pre-Configured Tenants**:
-  - `default`: Base generic healthcare hospital template.
-  - `agastya`: Agastya Classical Homeopathy Hospital (reference onboarding tenant).
-  - `apollo`: Apollo TeleHealth & Integrated Clinics.
-- **Customizing Onboarded Branding**:
-  - In `backend/data/hospitals.json`, modify the tenant's `branding` block (`primaryColor`, `accentColor`, `cardRadius`, `buttonRadius`, `logoUrl`, `bannerUrl`) or `features` block (`enableECommerce`, `enableVoiceStudio`, `enablePrescriptionScan`, `enableOnlinePayments`).
+Cross-domain frontend imports must use another domain's public exports. The current architecture check reports a `tenant-governance` → internal `iam-auth` import; see the [frontend review](FRONTEND_ARCHITECTURE_REVIEW.md).
 
----
+## Local checks
 
-### Task 2: Adding a New Backend Route
-1. **Define Endpoint in its Domain Router**:
-   Open the corresponding router in `backend/routes/` (e.g. `backend/routes/dispensary.py`).
-   Add your Pydantic request model and route handler:
-   ```python
-   @router.post("/inventory/barcode-scan")
-   async def scan_barcode_endpoint(req: BarcodeScanRequest):
-       ...
-   ```
-2. **Expose in Typed Frontend API Client**:
-   Add the typed call to [`frontend/src/shared/api/api.ts`](frontend/src/shared/api/api.ts):
-   ```typescript
-   export const api = {
-     inventory: {
-       scanBarcode: (barcode: string) => serverFetch<InventoryItem>("/inventory/barcode-scan", {
-         method: "POST",
-         body: JSON.stringify({ barcode }),
-       }),
-     },
-   };
-   ```
-3. **Add Automated Test**:
-   Add a test case in `test/test_api_endpoints.py` or `backend/tests/`.
-
----
-
-### Task 3: Modifying Colors, Themes, or Styling (SSOT)
-- **Do not hardcode hex codes or arbitrary CSS classes across components.**
-- The frontend uses dynamic CSS custom properties injected by the `ThemeProvider`:
-  - `--brand-primary`: Hospital primary color (e.g. emerald green for Agastya, navy blue for Apollo).
-  - `--brand-dark`: Deep contrast shade for headers and buttons.
-  - `--brand-accent`: Focus rings, highlights, and secondary badges.
-  - `--radius-card` & `--radius-btn`: Corner rounding radius.
-- When switching hospital tenants in the UI or navigating via subdomain, these CSS properties update dynamically without full-page reloads.
-
----
-
-### Task 4: Adding or Editing Mock Data (Without Touching Code)
-- **All mock data is strictly separated in `frontend/src/data/mocks/`**:
-  - Remedies: `frontend/src/data/mocks/medicines.ts`
-  - User accounts: `frontend/src/data/mocks/accounts.ts`
-  - Inventory stock: `frontend/src/data/mocks/inventory.ts`
-  - Clinical visit records: `frontend/src/data/mocks/visits.ts`
-- Modifying these fixtures will **never** alter application logic or break production builds.
-
----
-
-### Task 5: Switching from Mock Mode to Live Multi-Tenant Database
-In your `frontend/.env` or `backend/.env`:
 ```bash
-# Set to false to disable all mock fixtures and communicate directly with FastAPI & Supabase
-VITE_USE_MOCK_DATA="false"
-
-# Set to true to route all API calls through the FastAPI Python backend
-VITE_ENABLE_PYTHON_BACKEND="true"
+npm run test:frontend
+npm --prefix frontend run build
+npm --prefix frontend run check:arch
+npm run test:backend
 ```
-When `VITE_USE_MOCK_DATA="false"`, the application boots connected to live backend storage with strict tenant isolation.
 
----
-
-### Task 6: Adding a New Database Column or Table
-1. Open [`db/schema.sql`](db/schema.sql).
-2. Add your table definition with `hospital_id TEXT NOT NULL DEFAULT 'default'` foreign key and index.
-3. Update `backend/services/supabase_service.py` to add any query helpers.
-4. If testing without a live Supabase container, ensure the corresponding data store fallback in `backend/services/data_store.py` mirrors the fields.
-
----
-
-*Cross-reference: [`ARCHITECTURE.md`](./ARCHITECTURE.md) · [`WIRING_AND_DATA_FLOW.md`](./WIRING_AND_DATA_FLOW.md) · [`RUN_AND_TEST_GUIDE.md`](./RUN_AND_TEST_GUIDE.md)*
+The 2026-11-27 local snapshot had frontend tests/build pass, one architecture-check failure, and backend test errors. These commands do not establish end-to-end or production readiness; see [Run & Test Guide](RUN_AND_TEST_GUIDE.md).

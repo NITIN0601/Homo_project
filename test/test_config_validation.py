@@ -5,6 +5,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from cryptography.fernet import Fernet
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
@@ -21,7 +23,7 @@ class TestConfigValidation(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             s.validate_production()
 
-    def test_production_valid_configuration_is_accepted(self):
+    def valid_production_settings(self):
         s = Settings()
         s.APP_ENV = "production"
         s.IS_PRODUCTION = True
@@ -30,12 +32,22 @@ class TestConfigValidation(unittest.TestCase):
         s.SUPABASE_SERVICE_KEY = "synthetic-service-key"
         s.POSTGRES_PASSWORD = "synthetic-production-password-" + "x" * 24
         s.CLINICAL_WATERMARK_SECRET = "synthetic-watermark-secret"
+        s.MFA_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
         s.AUTHORIZED_ADMIN_EMAILS = ["admin@clinic.test"]
         s.CORS_ORIGINS = ["https://ehr.example.test"]
         s.USE_MOCK_DATA = False
         s.RATE_LIMIT_STORAGE_URI = "redis://redis.example.test:6379/0"
 
-        s.validate_production()
+        return s
+
+    def test_production_valid_configuration_is_accepted(self):
+        self.valid_production_settings().validate_production()
+
+    def test_production_invalid_mfa_key_is_rejected(self):
+        s = self.valid_production_settings()
+        s.MFA_ENCRYPTION_KEY = "invalid"
+        with self.assertRaisesRegex(RuntimeError, "MFA_ENCRYPTION_KEY"):
+            s.validate_production()
 
     def test_production_weak_database_password_is_rejected(self):
         s = Settings()

@@ -1,203 +1,88 @@
-# System Architecture: Enterprise Multi-Hospital Healthcare & EHR Platform (Homo_project)
+# Current Architecture
 
-## 1. Architectural Philosophy & Multi-Hospital Tenancy Core
+**Reviewed:** 2026-11-27
+**Status:** Development prototype; not production-ready or HIPAA-certified. Do not use real patient data.
 
-The platform is engineered as an **Enterprise Multi-Hospital / Multi-Tenant Healthcare & Electronic Health Records (EHR) Operating System**. Rather than being bound to a single clinical entity, the core architecture is designed from the ground up to support multiple hospital organizations, medical centers, and outpatient clinics simultaneously.
+This document describes the checked-in application structure. It supersedes earlier aspirational diagrams that described a microservice deployment, strict FSD layers, zero-data-loss fallback, or universal tenant isolation as completed capabilities.
 
-> [!NOTE]
-> **Onboarded Hospital Tenants**:  
-> **Agastya Classical Homeopathy** (`agastya`) is one of the premier onboarded hospital tenants provided as a production reference instance, alongside the default base template (**General Healthcare Hospital**, `default`) and enterprise network tenants (e.g., **Apollo TeleHealth & Integrated Clinics**, `apollo`). Additional hospitals are provisioned on-demand via the Super Admin Console without code modifications or server restarts.
+## System shape
 
-The architecture is founded upon five core pillars:
-
-1. **Dynamic Multi-Hospital Tenancy (Dual-Resolution Engine)**:
-   - **Option A (Domain / Subdomain Resolution)**: Resolves the active hospital tenant via the incoming request hostname (e.g. `agastya.homoeo.org`, `apollo.clinic.net`, or `localhost?tenant=agastya`).
-   - **Option B (Auth JWT & Header Resolution)**: Authenticated requests carry tenant context via signed JWT claims and the `X-Hospital-ID` request header.
-   - **Dynamic Branding & Feature SSOT**: Each hospital maintains its own visual theme (colors, typography, logo, card curvature), contact details, courier logistics, and toggleable feature switches (`enableECommerce`, `enableVoiceStudio`, `enablePrescriptionScan`, `enableOnlinePayments`).
-
-2. **Strict HIPAA Multi-Hospital PHI Isolation**:
-   - Complete partition wall: every clinical record, appointment, invoice, visit summary, prescription, and audio recording is strictly scoped to a canonical `hospital_id`.
-   - A clinician or patient with accounts across multiple institutions **can never** view or leak Protected Health Information (PHI) across hospital boundaries unless an explicit cross-hospital referral release is executed.
-   - Any cross-tenant or unauthorized access attempt returns `403 Forbidden` and emits an automated, tamper-evident security alert.
-
-3. **Super-Admin Governance & Quotas**:
-   - 3-Tier governance model separating cross-hospital Super Admins (`super_admin`), Clinic Directors / Doctors (`admin`), and Patients (`patient`/`guest`).
-   - Super Admins provision new hospitals (`POST /api/v1/hospitals`), configure quotas (`MAX_CUSTOMERS_PER_HOSPITAL = 1000`, `MAX_ADMINS = 10`), toggle global developer modes, and audit platform telemetry.
-
-4. **Single Source of Truth (SSOT) with Zero-Data-Loss Fallback**:
-   - PostgreSQL (hosted on-premise or via Supabase) serves as canonical persistence for clinical, billing, inventory, and scheduling data.
-   - Dual-layer cache with `InterProcessLock` (`fcntl.flock` + `threading.Lock`) and atomic disk writes ensures that even during database maintenance or network drops, on-premise clinics suffer zero data loss and automatically reconcile when connectivity resumes.
-
-5. **Vertical Slice & Feature-Sliced Architecture**:
-   - **Backend**: Thin FastAPI routers mapped to isolated vertical domain services (`routes/hospital.py`, `routes/scheduling.py`, `routes/clinical_records.py`, `routes/billing.py`, etc.).
-   - **Frontend**: Feature-Sliced Architecture (FSD) organizing code into strictly-enforced layers (`src/app/`, `src/pages/`, `src/features/`, `src/entities/`, `src/shared/`).
-
----
-
-## 2. Universal System Architecture Diagram
+Homo_project is a **modular monolith**: one React SPA and one FastAPI application, with PostgreSQL/Supabase and local JSON persistence paths. The API routers are domain-oriented, but they are not independently deployable backend services.
 
 ```mermaid
-graph TB
-    subgraph ClientLayer["Frontend Client (React 19 + TypeScript + Feature-Sliced Architecture)"]
-        UI_SUPER["Super Admin Governance Console<br/>(src/pages/SuperAdminDashboard.tsx)"]
-        UI_ADMIN["Doctor & Practice Management Portal<br/>(src/features/admin-dashboard/)"]
-        UI_PATIENT["Patient Portal & Self-Service Flow<br/>(src/features/booking-wizard/, clinical-summary/)"]
-        APP_CTX["Application State & Reducer<br/>(src/app/store/AppContext.tsx)"]
-        THEME_CTX["ThemeProvider (Multi-Hospital Engine)<br/>Dynamic Colors, Curvatures & Feature Toggles"]
-        API_CLIENT["Unified Typed API Client<br/>(src/shared/api/api.ts)"]
-        MOCK_FIXTURES["Canonical Mock Fixtures<br/>(src/data/mocks/*)<br/>Active when USE_MOCK_DATA=true"]
-    end
+flowchart LR
+  Browser["React SPA<br/>frontend/src"]
+  Facade["API facade and domain services"]
+  API["FastAPI app<br/>backend/main.py"]
+  Routers["Domain routers<br/>backend/routes"]
+  Storage["JSON stores / Supabase PostgREST"]
+  DB[("PostgreSQL / Supabase")]
+  Providers["Optional external providers<br/>email, WhatsApp, calendar, AI, Places"]
 
-    subgraph GatewayLayer["FastAPI Gateway & Security Layer (Port 8000)"]
-        AUDIT_MID["AuditTraceMiddleware<br/>(X-Trace-ID, X-Session-ID, X-Hospital-ID)"]
-        RBAC_GUARD["3-Tier RBAC Guard<br/>(super_admin, admin, patient/guest)"]
-        RATE_LIMITER["SlowAPI Rate Limiter<br/>(Redis/In-Memory Token Bucket)"]
-        TENANT_RESOLVER["Hospital Tenant Scoping Middleware<br/>(HospitalContext & Quota Checker)"]
-    end
-
-    subgraph BackendModules["Modular Microservices & Domain Routers (backend/routes/)"]
-        M_HOSP["routes/hospital.py & services/hospital_service.py<br/>Multi-Hospital Provisioning, Doctors & Theme Config"]
-        M_AUTH["routes/auth.py & services/auth_service.py<br/>CSPRNG OTP, Local HMAC JWT, Scoped Invites (/join?token=)"]
-        M_SCHED["routes/scheduling.py & services/scheduling_service.py<br/>InterProcessLock Booking, Slot Locking, GCal Sync"]
-        M_CLIN["routes/clinical_records.py & services/clinical_service.py<br/>EHR, Audio Watermarking, AI Scribe, JEV Repertory"]
-        M_DISP["routes/dispensary.py & services/dispensary_service.py<br/>Remedy Stock, Restock Transactions, Batch POs"]
-        M_BILL["routes/billing.py & services/billing_service.py<br/>Consultation Invoices, UTR Bank Ledger, Logistics"]
-        M_COMM["routes/communications.py & services/notification_service.py<br/>WhatsApp Cloud API & Resend Email Confirmations"]
-        M_TELEM["routes/telemetry.py & services/telemetry_service.py<br/>Zero-PHI Crash Ingestion & Admin Incident Alerting"]
-    end
-
-    subgraph DataLayer["Canonical SSOT & Local Persistence Stores"]
-        DB_POSTGRES[("PostgreSQL / Supabase (Port 54321 / 5432)<br/>appointments, clinic_users, invoices, records")]
-        TENANT_REG[("Multi-Tenant Datastores (backend/data/)<br/>hospitals.json, doctors.json, user_invites.json")]
-        DISK_FALLBACK[("Atomic Disk Fallback (backend/data/supabase_fallback/)<br/>fcntl.flock + Tempfile Rename + os.replace")]
-        AUDIT_STORE[("backend/data/audit_traces.jsonl<br/>Rotating 20MB Log Handler (Bounded to 2GB)")]
-    end
-
-    UI_SUPER --> APP_CTX
-    UI_ADMIN --> APP_CTX
-    UI_PATIENT --> APP_CTX
-    APP_CTX --> THEME_CTX
-    APP_CTX --> API_CLIENT
-    APP_CTX -.->|If USE_MOCK_DATA=true| MOCK_FIXTURES
-    API_CLIENT -->|HTTP / JSON with X-Trace-ID & X-Hospital-ID| AUDIT_MID
-    AUDIT_MID --> RATE_LIMITER
-    RATE_LIMITER --> RBAC_GUARD
-    RBAC_GUARD --> TENANT_RESOLVER
-
-    TENANT_RESOLVER --> M_HOSP
-    TENANT_RESOLVER --> M_AUTH
-    TENANT_RESOLVER --> M_SCHED
-    TENANT_RESOLVER --> M_CLIN
-    TENANT_RESOLVER --> M_DISP
-    TENANT_RESOLVER --> M_BILL
-    TENANT_RESOLVER --> M_COMM
-    TENANT_RESOLVER --> M_TELEM
-
-    M_HOSP --> TENANT_REG
-    M_AUTH --> TENANT_REG
-    M_AUTH --> DB_POSTGRES
-    M_SCHED --> DB_POSTGRES
-    M_CLIN --> DB_POSTGRES
-    M_DISP --> DB_POSTGRES
-    M_BILL --> DB_POSTGRES
-    M_TELEM --> AUDIT_STORE
-    DB_POSTGRES -.->|On Database Offline| DISK_FALLBACK
-    AUDIT_MID --> AUDIT_STORE
+  Browser --> Facade --> API --> Routers
+  Routers --> Storage
+  Storage --> DB
+  Routers -. "when configured and supported" .-> Providers
 ```
 
----
+The actual request path depends on deployment configuration. In the checked-in Docker topology, Nginx, Kong, PostgREST, and FastAPI have separate containers, but business domains still share the FastAPI process and common persistence/security code. Container boundaries do not make those domains independent microservices.
 
-## 3. Multi-Hospital Tenancy & PHI Isolation Model
+## Frontend layers
 
-### 3.1 Tenant Data Separation
+| Path | Responsibility |
+|---|---|
+| `frontend/src/app/` | App composition, providers, route parsing, navigation, reducer/store, admin shell |
+| `frontend/src/core/` | API transport/contracts, tenancy, security, timezone, configuration, observability |
+| `frontend/src/domains/` | `billing-finance`, `clinical-ehr`, `dispensary-pharmacy`, `iam-auth`, `patient-engagement`, `scheduling`, `tenant-governance` |
+| `frontend/src/shared/` | Reusable UI, forms, hooks, utilities |
+| `frontend/src/mocks/` | Synthetic demo fixtures |
+| `frontend/src/test/`, `frontend/src/tests/` | Unit, integration, architecture, and security-oriented test code |
 
-Every primary persistence structure enforces a `hospital_id` foreign key partition:
+This is an app/core/domains/shared layout. It is not the conventional `src/pages/`, `src/features/`, `src/entities/` layout claimed in older documentation. Frontend API calls are gathered in `app/api/apiServiceFacade.ts`, which re-exports domain services; some older polling and feature-specific paths still bypass that shared boundary.
 
-```sql
--- Appointments strictly partitioned by hospital tenant
-ALTER TABLE public.appointments ADD COLUMN IF NOT EXISTS hospital_id TEXT NOT NULL DEFAULT 'default';
-CREATE INDEX IF NOT EXISTS idx_appointments_hospital ON public.appointments(hospital_id, status);
+## Backend layers
 
--- Unique slot booking enforced per hospital to prevent inter-clinic collision
-CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_slot_unique 
-ON public.appointments (hospital_id, start_time, doctor_title) 
-WHERE status != 'cancelled';
-```
+| Path | Responsibility |
+|---|---|
+| `backend/main.py` | FastAPI app, middleware, startup/readiness, and router composition under `/api/v1` |
+| `backend/core/` | Settings, security/dependencies, audit, tenant-domain and timezone helpers |
+| `backend/routes/` | HTTP handlers grouped by auth/team, hospital, scheduling, clinical, billing, dispensary, communications, feedback, reviews, and telemetry |
+| `backend/schemas/` | Pydantic request/response contracts |
+| `backend/services/` | Domain logic and integrations |
+| `backend/shared/` | Shared HTTP and data-store helpers |
+| `backend/data/` | Local JSON stores, recordings, and runtime logs |
 
-### 3.2 Tenant Isolation Wall in Application Layer
+The routes share one application, configuration, auth helpers, and storage. Some handlers still contain business logic directly.
 
-In `backend/core/security.py`, `scope_items_to_patient_or_admin` ensures callers can only access records matching their verified tenant:
+## Persistence and integrations
 
-```python
-def scope_items_to_patient_or_admin(
-    items: list[dict],
-    current_user: dict | None,
-    patient_key: str = "patient_id",
-    hospital_key: str = "hospital_id"
-) -> list[dict]:
-    """
-    Guarantees strict two-dimensional isolation:
-    1. Tenant Isolation: Users can only view data scoped to their authorized hospital_id.
-    2. PHI Isolation: Patients can only view records where patient_id matches their identity.
-    """
-```
+- `db/schema.sql` and `db/migrations/` define PostgreSQL structures, indexes, and migration history. A schema file does not prove a deployed database uses it or that its policies enforce authorization.
+- JSON persistence remains active for some tenant, scheduling, account, inventory, and demo operations. PostgreSQL/Supabase usage is mixed and not a universal SSOT.
+- External integrations are conditional. A visible feature flag or UI component does not prove the provider, persistence, authorization, or end-to-end operation is available.
+- The database booking constraint only protects writes that actually reach the installed database. Local JSON locks are not distributed database transactions.
 
-### 3.3 Dynamic Onboarding & Reference Tenants
+## Tenancy and permissions
 
-| Tenant ID | Hospital Name | Domain / Subdomain | Specialty Focus |
-|---|---|---|---|
-| `default` | **General Healthcare Hospital** | `localhost` / `default` | Standard multi-specialty baseline template |
-| `agastya` | **Agastya Classical Homeopathy Hospital** | `agastya.*` / `agastyahomoeo.com` | Constitutional homeopathy, miasmatic repertory, JEV engine |
-| `apollo` | **Apollo TeleHealth & Integrated Clinics** | `apollo.*` / `telehealth.care` | Distributed multi-doctor teleconsultation network |
-| `custom-*` | **On-Demand Provisioned Hospital** | Provisioned via `POST /api/v1/hospitals` | Instant dynamic onboarding via Super Admin GUI |
+The application has tenant configuration and assigned-partner resolution, plus role/permission checks on selected routes. It does **not** establish complete, universal cross-tenant clinical-data isolation. Several account and resource paths, persistence adapters, and direct database paths need further verification. See the [backend review](BACKEND_ARCHITECTURE_REVIEW.md), [frontend review](FRONTEND_ARCHITECTURE_REVIEW.md), and [API testing guide](API_TESTING_GUIDE.md).
 
----
+The shared appointment, invoice, and order list filter requires admin and staff users to have an assigned tenant and matches records with explicit tenant IDs, including for the `default` tenant. Unassigned records are excluded from tenant-scoped results; they need an approved ownership migration rather than an implicit default. This filter does not establish authorization or transactional persistence across all routes.
 
-## 4. High-Concurrency Design (≥100 Concurrent Users)
+Feature flags primarily control configuration or presentation. They are not a security boundary and do not provide independently detachable modules. Tenant-role, membership, invitation, and permission tables plus team APIs exist; consistent permission enforcement across every business route and persisted dashboard-layout preferences are not complete.
 
-### Problem Statement
-Under peak patient surges (e.g. morning registration windows), simultaneous write operations on slot bookings, inventory decrements, and invoice numbering can induce race conditions, thread starvation, and double-bookings.
+## Adding a feature
 
-### Concurrency Protection Stack
+1. Put user-facing behavior in the owning `frontend/src/domains/<domain>/` slice and export stable public entry points from that domain.
+2. Add typed API transport/contracts in the domain API area; prefer the shared HTTP client and avoid ad hoc `fetch()` calls or swallowing errors into success-shaped defaults.
+3. Add/update the matching FastAPI router, schema, service, and dependency checks. `backend/main.py` must register any new router under `/api/v1`.
+4. If persistent data changes, add an ordered migration and ensure the actual adapter, fallback behavior, and tenant ownership checks agree.
+5. Add focused frontend and backend tests for the complete request/response, authorization, failure, and tenant cases.
+6. Update the [wiring map](WIRING_AND_DATA_FLOW.md), [API guide](API_TESTING_GUIDE.md), and [hierarchy](../FILE_HIERARCHY.md).
+7. Run frontend build, tests, and architecture checks plus backend tests in a correctly provisioned environment. A passing build is not an end-to-end or production-readiness result.
 
-1. **Layer 1: Partial Unique Composite Constraint (Database Level)**:
-   ```sql
-   CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_slot_unique 
-   ON public.appointments (hospital_id, start_time, doctor_title) 
-   WHERE status != 'cancelled';
-   ```
-   Enforces mathematical serialization. If 50 patients attempt to claim `2026-11-20 09:30 AM` under Doctor A at Hospital X, exactly 1 succeeds (`201 Created`); the remaining 49 receive clean `409 Conflict` responses without data corruption.
+## Current validation snapshot
 
-2. **Layer 2: Dual-Layer InterProcessLock (OS Kernel Level)**:
-   Defined in `backend/services/data_store.py`:
-   - Combines in-process `threading.Lock` (thread safety) with kernel-level `fcntl.flock(LOCK_EX)` (process safety across multiple Uvicorn workers).
-   - Atomic replacement (`tempfile.NamedTemporaryFile` + `os.replace` + `os.fsync`) prevents dirty reads or half-written records.
-   - High-throughput in-memory TTL read cache (3.0s window) absorbs read storms without disk thrashing.
+On 2026-11-27: frontend build/type-check passed; frontend tests passed (44 files, 233 passed, 3 skipped); the architecture checker failed on a cross-domain deep import from tenant governance into an internal IAM component. The backend test runner reported 23 errors, including missing `aiofiles` and an invalid Fernet key in a production-config test. No live production database/provider, clinical-write, payment, or load test was run.
 
-3. **Layer 3: Frontend Adaptive Polling**:
-   - Adaptive 15-second background synchronization combined with immediate focus revalidation (`window.addEventListener("focus")`).
-   - Slashes client-to-server request volume from 400 req/s down to <10 req/s under 100 concurrent browser sessions.
-
----
-
-## 5. Security & Multi-Tier Role-Based Access Control (RBAC)
-
-### 3-Tier Governance Hierarchy
-
-| Role | Scope | Permitted Endpoints & Capabilities |
-|---|---|---|
-| `super_admin` | Platform Global | Provisions new hospitals (`POST /api/v1/hospitals`), configures global quotas, manages multi-hospital doctors, toggles dev/live mode, audits cross-hospital security logs. |
-| `admin` | Hospital Scoped | Hospital Director / Doctor. Manages local practice doctors (`POST /api/v1/doctors`), sends user invites (`POST /api/v1/auth/invite`), reviews full clinical case records, manages inventory, approves prescriptions. |
-| `patient` / `guest` | Self Scoped | Consumer portal. Self-registers or accepts invite links (`/join?token=...`) scoped strictly to assigned hospital. Manages own appointments, views sanitized personal summaries, pays invoices. |
-
-### Security Endpoints & Protections
-
-- **CSPRNG OTP Engine**: 6-digit one-time passcodes generated exclusively via `secrets.randbelow(900000) + 100000`.
-- **Zero Hardcoded Backdoors**: Strict constant-time validation (`hmac.compare_digest`) with a 5-attempt rate-limiting lockout and 10-minute expiration.
-- **HMAC-SHA256 JWT**: Zero external auth provider dependency; tokens signed locally with secret verification and persistent JTI revocation checking (`/auth/logout`).
-- **Bounded Forensic Audit Trail**: Global `AuditTraceMiddleware` tags every HTTP request with `X-Trace-ID`, `X-Session-ID`, and `X-Hospital-ID`. Written to `audit_traces.jsonl` using a 20MB rotating file handler capped at 100 rotations (bounded to 2GB disk footprint max).
-- **HTTP Connection Pool**: Shared `httpx.AsyncClient` pool in `backend/shared/http_pool.py` prevents TCP socket exhaustion under external API and Supabase PostgREST load.
-
----
-
-*Cross-reference: [`WIRING_AND_DATA_FLOW.md`](./WIRING_AND_DATA_FLOW.md) · [`MULTI_HOSPITAL_DESIGN_SYSTEM_PLAN.md`](./MULTI_HOSPITAL_DESIGN_SYSTEM_PLAN.md) · [`RUN_AND_TEST_GUIDE.md`](./RUN_AND_TEST_GUIDE.md) · [`DEVELOPER_CHEATSHEET.md`](./DEVELOPER_CHEATSHEET.md)*
+On 2026-11-29: the IAM component was exposed through its domain API; the frontend architecture check, build, and targeted invitation-readiness test passed. This does not resolve the other gaps above or establish production readiness.
+The production-config test fixture now supplies a valid synthetic MFA key; its eight tests passed under Python 3.14. The complete backend suite has not been revalidated.
+Targeted synthetic API tests for tenant-scoped appointment and billing lists and 22 scheduling tests in mock mode passed on Python 3.14. These tests do not exercise a live database or a complete browser workflow.

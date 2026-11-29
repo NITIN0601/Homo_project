@@ -1,17 +1,20 @@
 
-# [Homo_project](https://github.com/NITIN0601/Homo_project) — Microservice Healthcare Platform
+# [Homo_project](https://github.com/NITIN0601/Homo_project) — Multi-Tenant EHR Prototype
 
 [![GitHub Repository](https://img.shields.io/badge/GitHub-Homo__project-blue?logo=github)](https://github.com/NITIN0601/Homo_project)
 [![Maintainer](https://img.shields.io/badge/Maintainer-NITIN0601-green?logo=github)](https://github.com/NITIN0601)
-[![Python Version](https://img.shields.io/badge/Python-%3E%3D3.10%20(up%20to%203.14)-blue?logo=python)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-see%20requirements-blue?logo=python)](https://www.python.org/)
 [![Node Version](https://img.shields.io/badge/Node-%3E%3D20-green?logo=node.js)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/Tests-280%20Passed%20(132%20BE%20%2B%20148%20FE)-brightgreen?logo=vitest)](https://vitest.dev/)
+[![Status](https://img.shields.io/badge/Status-Development%20Only-orange)]()
 [![License](https://img.shields.io/badge/License-MIT-purple)]()
 
 An in-development multi-hospital Electronic Health Records (EHR) and clinical platform. Maintained by [NITIN0601](https://github.com/NITIN0601) under the [Homo_project](https://github.com/NITIN0601/Homo_project) repository.
 
 > [!WARNING]
 > **Not production-ready. Do not use real patient data.** Tenant isolation, clinical authorization, role-specific staff access, verified identity, and reliable persistence are incomplete. Several real-data actions are deliberately disabled. See the production limitations below; feature descriptions describe intended or demo behavior, not verified production capabilities.
+
+> [!IMPORTANT]
+> **Verification snapshot (2026-11-27):** Frontend build/type-check passed; frontend tests passed (44 files, 233 tests; 3 skipped). The architecture-boundary check failed on one cross-domain import. Backend tests did not pass in this environment (missing `aiofiles` plus an invalid test Fernet key); no live full-stack or production integration flow was verified. See [Run & Test Guide](doc/RUN_AND_TEST_GUIDE.md) and [API Testing Guide](doc/API_TESTING_GUIDE.md) for exact evidence and limitations.
 
 ### Free Vercel demo (synthetic data only)
 
@@ -24,11 +27,11 @@ Backend deployment settings are supplied via the environment (see `.env.example`
 The FastAPI backend records request metadata and incident references in local audit and crash logs. Frontend API request IDs can be correlated with backend audit trace IDs; this is not yet a centralized or production-grade logging system. Existing logs and copied diagnostics may contain sensitive information, so do not share them without an approved review and redaction process.
 
 > [!TIP]
-> **Client Onboarding & Human Evaluation**: See **[EVALUATION_GUIDE.md](EVALUATION_GUIDE.md)** for a rapid step-by-step walkthrough to run the platform on a client laptop, evaluate the multi-tenant architecture, switch between the vanilla template and Agastya clinic branding, and test the Super Admin, Admin, and Customer portals with live sync.
+> **Synthetic Evaluation**: See **[EVALUATION_GUIDE.md](EVALUATION_GUIDE.md)** for local setup and a synthetic-data walkthrough. It does not validate production tenant isolation or live provider synchronization.
 
 ---
 
-## 🏛 Microservice Architecture & Scaling Strategy
+## 🏛 Application Architecture
 
 ```
                                   ┌────────────────────────┐
@@ -42,108 +45,99 @@ The FastAPI backend records request metadata and incident references in local au
                                   │ (Port 5173 / Port 80)  │
                                   │  React 19 + TypeScript │
                                   └───────────┬────────────┘
-                                              │ 2. API Requests (/api/v1, /rest/v1)
+                                              │ 2. API requests (routes depend on setup)
                                               ▼
                                   ┌────────────────────────┐
-                                  │  API Gateway / Proxy   │
-                                  │      (Port 54321)      │
-                                  │      Kong / Nginx      │
-                                  └─────┬────────────┬─────┘
-                                        │            │
-                   3a. Clinical & AI    │            │ 3b. Auth / Storage / REST
-                       Business Logic   │            │     (GoTrue, PostgREST, Storage)
-                                        ▼            ▼
-                            ┌────────────────────┐   │
-                            │  FastAPI Backend   │   │
-                            │    (Port 8000)     │   │
-                            │    Python 3.14     │   │
-                            └─────────┬──────────┘   │
-                                      │              │
-                                      │ 4. Queries   │ 4. Queries
-                                      ▼              ▼
-                            ┌────────────────────────────────┐
-                            │        Database Service        │
-                            │          (Port 5432)           │
-                            │      PostgreSQL 15 / GIN       │
-                            └────────────────────────────────┘
+                                  │ Reverse Proxy / Vite   │
+                                  │ routes depend on setup │
+                                  └───────────┬────────────┘
+                                              │
+                                              ▼
+                                  ┌────────────────────────┐
+                                  │ FastAPI application    │
+                                  │ one modular monolith   │
+                                  └──────┬───────────┬─────┘
+                                         │           │ optional/configured
+                              ┌──────────▼────┐  ┌───▼─────────────┐
+                              │ JSON/demo or  │  │ External service│
+                              │ PostgREST/DB  │  │ integrations    │
+                              └──────┬────────┘  └─────────────────┘
+                                     │
+                                     ▼
+                            ┌──────────────────────┐
+                            │ PostgreSQL (optional)│
+                            └──────────────────────┘
 ```
 
-### Modular Microservices
+### Modular Monolith and Frontend Domains
 
 1. **Frontend Service (`frontend/`)**:
    - Modern Single-Page Application (SPA) powered by React 19, TypeScript, Vite, and Tailwind CSS v4.
-   - Built on enterprise **Feature-Sliced Domain Architecture**:
+   - Organized into application, core, domain, and shared layers (not the conventional `pages/features/entities` FSD layout):
      - `src/app/`: Application composition, AppRouter with code-splitting, root store (`AppContext`), practice admin shell, and layout chrome.
      - `src/core/`: Multi-tenant configuration, timezone engine, HTTP client, session security, telemetry, and shared contracts.
      - `src/domains/`: 7 decoupled business domains (`billing-finance`, `clinical-ehr`, `dispensary-pharmacy`, `iam-auth`, `patient-engagement`, `scheduling`, `tenant-governance`).
      - `src/shared/`: Design system UI primitives (`Button`, `Modal`, `Toast`, `Badge`, `Card`, etc.) and formatting utilities.
      - `src/mocks/`: Canonical mock datasets for offline development and testing.
-   - Dynamic multi-tenant branding, role-based views (Patient Portal & Doctor/Admin Console), and offline state caching.
-   - **Horizontal Scaling**: Stateless static assets served globally via CDN or containerized Nginx Alpine instances.
+   - Tenant branding, role-specific views, and browser-side state are present; these do not by themselves guarantee tenant isolation or secure offline persistence.
 
 2. **Backend API Service (`backend/`)**:
-   - High-throughput asynchronous REST API built with FastAPI and **Python 3.14**.
-   - Modular domains: scheduling, multi-doctor roster, repertory AI analysis, billing/UTR reconciliation, and audit tracing.
-   - The JSON storage and process-local state are not suitable for production or safe multi-worker operation.
+   - FastAPI modular monolith, composed from domain routers in one application process.
+   - Domains include scheduling, authentication/team, clinical records, billing, dispensary, communications, tenant governance, feedback, reviews, and telemetry.
+   - JSON storage and process-local state remain; production persistence and safe horizontal scaling are not established.
 
 3. **Database Service (`db/`)**:
-   - Production PostgreSQL 15+ schema with GIN indexes on repertory JSONB analysis and atomic database constraints preventing appointment double-booking.
-   - Native support for both local development (zero-config local JSON persistence fallback) and cloud-managed Supabase / PostgreSQL.
-   - **Vertical/Horizontal Scaling**: Read-replicas for repertory searches and write-primary for clinical records and scheduling.
+   - PostgreSQL/Supabase schema, migrations, and seed files are present.
+   - Their presence is not proof that every route uses PostgreSQL, that policies enforce authorization, or that production migrations have been applied.
 
 4. **Gateway & Infrastructure (`infra/`)**:
-   - Kong Gateway declarative routing and Nginx reverse proxy with CORS, security headers, and rate limiting.
+   - Docker Compose, Kong, and Nginx configuration are present. Verify actual route exposure and deployment behavior before relying on them.
 
 ---
 
 ## ✨ Features Overview
 
-The platform provides two dedicated, role-tailored web interfaces backed by modular microservices:
+The SPA contains patient, clinic-admin, and platform-admin views. They share one frontend application and one FastAPI modular monolith; view separation is not an authorization guarantee.
 
-### 🏥 1. Patient & Customer Portal
+### 🏥 1. Patient & Customer Portal (UI and demo capability; production use restricted)
 - **Booking policies**: Configure both terms and privacy text for each facility during onboarding or in its profile. Guests must accept both for each booking. Signed-in patients accept them on their first booking, and their previous acceptance is selected automatically for later bookings with the same facility and policy version; changed policies require acceptance again. The server records the accepted text, version and time with the appointment. Staff-created bookings are unchanged. Acceptance does not prove reading or understanding; have a legal adviser review each facility's policies. Appointment and acceptance storage share the platform's existing non-production persistence limitations.
-- **Atomic Online Consultation Booking**: Interactive calendar picker with real-time slot availability, conflict detection, and calendar invite generation.
-- **Personal Health Record (PHR) / My Summary**: Secure access to medical consultations, clinical case summaries, diagnosis timeline, and symptom progression records.
+- **Consultation booking**: Calendar, availability, and booking UI are present. Durable connected-mode writes, distributed conflict prevention, and calendar-provider synchronization are not verified.
+- **Personal Health Record (PHR) / My Summary**: Patient summary UI and API routes exist; production clinical access and data isolation are not certified.
 - **Prescription & Remedy Viewer**: Clear display of prescribed homeopathic remedies, potencies (30C, 200C, 1M, 6X), dosage forms (globules, drops, tissue salts), frequency, and dietary guidelines.
-- **Online Medicine Dispensary & Cart**: Seamless ordering of prescribed remedies with formulation information, real-time stock status, price calculations (INR), and delivery checkout.
-- **Billing & Invoice Management**: Transparent consultation fee breakdown, payment simulation (UPI, Cards, NetBanking), transaction reference (UTR) tracking, and printable tax receipts.
+- **Online medicine dispensary & cart**: Catalogue, cart, and checkout screens are present; live inventory, durable order fulfillment, and courier integrations are not verified.
+- **Billing & Invoice Management**: Invoice and UTR workflows exist; verified online payment processing is disabled. A payment API contract mismatch is documented.
 - **Follow-Up & Feedback Management**: Post-consultation recovery status reporting, automated follow-up due date alerts, and patient satisfaction feedback.
 - **Google Reviews**: An optional guest and patient section requests a tenant's public Google Maps rating, count, and up to five reviews on demand, with a carousel and rating filter for the returned reviews. These are separate from private portal feedback.
-- **AI Health Assistant (AgastyaBot)**: Integrated chat widget providing instant answers to patient inquiries, clinic hours, booking assistance, and remedy precautions.
-- **Mobile Worker Mode**: Lightweight, high-performance PWA view optimized for field health workers and low-bandwidth connections.
+- **AI Health Assistant**: Chat widget and sample responses are present; do not treat output as clinical advice or a verified provider integration.
+- **Mobile Worker Mode**: A route/UI exists; authenticated clinical API access and production data handling are not verified.
 
-Google Reviews setup: enable Places API (New) and billing in Google Cloud, restrict a server-side API key, and set `GOOGLE_PLACES_API_KEY` in the backend environment (or root environment for Docker Compose). Enable Google Reviews for the tenant and enter its correct Google Place ID during onboarding or customization. The review link is optional and is not used to retrieve reviews. The section fetches fresh data when opened, does not cache or store Places content, and is unavailable in demo mode. Places returns at most five relevance-selected reviews; it does not provide daily counts or all reviews. Review [Google's Places policies](https://developers.google.com/maps/documentation/places/web-service/policies), attribution requirements, and applicable billing before deployment.
+Google Reviews setup: enable Places API (New) and billing in Google Cloud, restrict a server-side API key, and set `GOOGLE_PLACES_API_KEY` in the backend environment (or root environment for Docker Compose). Enable Google Reviews for the tenant and enter its correct Google Place ID during onboarding or customization. The review link is optional and is not used to retrieve reviews. The section fetches fresh data when opened and does not cache or store Places content. Demo mode displays clearly labeled fictional examples instead of live reviews. Places returns at most five relevance-selected reviews; it does not provide daily counts or all reviews. Review [Google's Places policies](https://developers.google.com/maps/documentation/places/web-service/policies), attribution requirements, and applicable billing before deployment.
 
-### 🩺 2. Doctor & Clinical Administration Console
+### 🩺 2. Doctor & Clinical Administration Console (UI and demo capability; production use restricted)
 - **Multi-Tenant Medical Center Switching**: Instant toggle between hospital tenants (e.g., *Agastya Classical Homeopathy* vs *Apollo TeleHealth*) with dynamic theme and roster adaptation.
-- **AI Voice Repertorization & Clinical Scribe**: Real-time voice recording / audio upload with automated transcription, symptom extraction, miasmatic predominance analysis (Psora, Sycosis, Syphilis, Tubercular), and structured case record generation via Gemini / TypeSafe Jev.
+- **AI Voice Repertorization & Clinical Scribe**: UI and routes exist, but real-data AI classification, audio, and transcription operations are restricted pending clinical validation.
 - **Comprehensive Patient Records Browser**: Full clinical history search with JSONB repertorization queries, thermal states, cravings/aversions, modalities, and mental/emotional symptoms.
-- **Prescription Scanner & Media Capture**: Mobile camera scanner and image upload pipeline with automatic SHA-256 deduplication and anti-spam hashing.
+- **Prescription Scanner & Media Capture**: UI and route contracts exist; production upload is disabled or restricted. Do not upload real clinical media.
 - **Appointments & Leave Management**: Daily/weekly calendar scheduling, appointment status updates (confirmed, completed, cancelled), and doctor leave/out-of-office blocking with reason templates.
 - **Dispensary & Inventory Control**: Real-time stock tracking, automated reorder thresholds, low-inventory alerts, one-click restock, batch order consolidation, and purchase orders.
 - **Logistics & Dispatch Operations**: Order fulfillment dashboard, courier partner tracking (BlueDart, etc.), tracking ID assignment, and delivery lifecycle management.
 - **Billing Ledger & UTR Reconciliation**: Financial invoice ledger, admin UTR payment verification modal, manual status overrides, and Excel/CSV export capabilities.
 - **White-Label Customization Panel**: Granular admin toggles for portal features (e-Commerce, billing, PHR visibility, chatbot, profile editing) with passcode protection and audit logging.
 
-### 👑 3. Super Admin & Multi-Hospital Platform Governance
-- **3-Tier Role-Based Access Control (RBAC)**:
-  - `super_admin`: Cross-hospital platform administrator with tenant creation rights. Clinical access is not yet consistently blocked across all endpoints.
+### 👑 3. Super Admin & Tenant Governance (prototype)
+- **Role-oriented access (partial)**:
+  - `super_admin`: Platform governance UI/API exists. Clinical access is not yet consistently blocked across all endpoints.
   - `admin`: Clinic-specific director with full authority over doctor rosters, patient records, inventory, and clinical scheduling.
-  - `patient` / `guest`: Consumer portal with self-service registration scoped strictly to the selected clinic tenant.
-- **Dynamic Hospital & Doctor Onboarding**:
-  - Add new hospitals (`POST /api/v1/hospitals`) on the fly with custom branding, themes, addresses, and domains.
-  - Provision doctors (`POST /api/v1/doctors`) under specific clinics with specialized credentials and consultation fees.
-- **Phase 1 Platform Scaling Quotas**:
-  - Enforced limits: Maximum **5 Super Admins**, **10 Hospital Admins**, and **1,000 Customers per hospital**.
-- **User Invite & Secure Onboarding Flow**:
-  - Send email/secure link invitations (`POST /api/v1/auth/invite`) with cryptographic single-use redemption tokens (`/join?token=...`).
-- **Developer Mode & Live Mock/Real Sync**:
-  - Super Admin toggle (`POST /api/v1/platform/toggle-dev-mode`) and environment flags (`USE_MOCK_DATA`) enabling seamless switching between live Supabase data and mock datastores.
+  - `patient` / `guest`: Consumer-facing views exist. Server-side identity, membership, and tenant enforcement are incomplete.
+- **Hospital and doctor onboarding**: UI and API routes exist. Creating a hospital/doctor profile does not necessarily provision a production staff login or establish production persistence.
+- **Quotas**: Do not assume design-document quota values are enforced in every backend path.
+- **User invitation flow**: Invitation endpoints and UI exist. Delivery, account linking, production bootstrap, and full role enforcement are not verified.
+- **Mock/live mode**: Environment configuration and demo fixtures exist. A UI toggle or feature flag does not make an unavailable provider, route, or persistence path operational.
 
-### 🔒 4. Enterprise Security & Concurrency
-- **Atomic Double-Booking Prevention**: Database-level unique constraint on `(start_time, doctor_title)` preventing race conditions across 100+ concurrent users.
-- **HIPAA PHI Privacy Guard**: Sanitized database views (`mobile_patient_view`) preventing internal server file paths from reaching client mobile applications.
-- **Forensic Audit Pipeline**: Automated `X-Trace-ID` and `X-Session-ID` injection on every request, recorded in an append-only audit trace ledger.
+### 🔒 4. Security and Concurrency (implementation varies by path)
+- **Booking constraints**: Database schema includes a slot uniqueness constraint; production database use and distributed load behavior are not verified.
+- **Clinical data access**: Access checks exist on selected routes; repository reviews identify incomplete authorization and persistence boundaries. This project is not HIPAA-certified.
+- **Request diagnostics**: Request/trace metadata is recorded on selected paths in local logs; this is not a verified immutable clinical audit ledger.
 - **Zero-Config Local Development**: Built-in JSON fallback engine enabling immediate offline testing without installing PostgreSQL.
 
 ---
@@ -156,29 +150,29 @@ Homo_project/
 │   ├── src/                   # Modular architecture layers
 │   │   ├── app/               # Application composition (AppRouter, AppContext, practice admin, shell)
 │   │   ├── core/              # Enterprise core (tenancy, timezone, api client, observability, types)
-│   │   ├── domains/           # 7 isolated business domains (ehr, pharmacy, scheduling, auth, billing, etc.)
+│   │   ├── domains/           # 7 frontend business domains; not independent deployable services
 │   │   ├── shared/            # Design system UI primitives and formatting utilities
 │   │   ├── mocks/             # Canonical mock datasets for offline dev & tests
-│   │   └── test/ & tests/     # 16 Vitest test suites (148 tests) & boundary tests
+│   │   └── test/ & tests/     # Frontend unit, component, integration, and architecture tests
 │   ├── public/                # Static assets, branding logos, banners
 │   ├── vite.config.ts         # Vite build configuration & path alias resolution
 │   ├── .env.example           # Frontend Vite client environment template
 │   └── package.json           # Frontend dependency manifest
-├── backend/                   # FastAPI Asynchronous Core Engine (Python 3.14)
+├── backend/                   # One FastAPI modular monolith
 │   ├── core/                  # Core settings, database connectors, security & audit tracing
 │   ├── routes/                # Modular domain REST endpoints (/api/v1/...)
 │   ├── schemas/               # Pydantic v2 data validation contracts & schemas
 │   ├── services/              # Domain business logic (doctor, hospital, auth, appointments, sync)
 │   ├── shared/                # Concurrency locks, persistence utilities & fallbacks
 │   ├── data/                  # Dynamic tenant datastores & append-only audit traces
-│   ├── tests/                 # Backend pytest test suites (132 test cases)
+│   ├── tests/                 # Backend unittest modules
 │   ├── main.py                # FastAPI app bootstrap & middleware pipeline
-│   ├── Dockerfile             # Python 3.14-slim production container
+│   ├── Dockerfile             # Backend container definition
 │   ├── requirements.txt       # Pinned Python dependencies
 │   └── .env.example           # Backend FastAPI server environment template
 ├── db/                        # Database Schemas, Migrations & Seed Data
 │   ├── schema.sql             # Consolidated PostgreSQL / Supabase DDL
-│   ├── migrations/            # Versioned migration files (001_initial_schema.sql)
+│   ├── migrations/            # Ordered migrations 001–006
 │   ├── seeds/                 # Fixtures (medicines catalogue, admin/demo users)
 │   └── README.md              # Database documentation & ERD guide
 ├── infra/                     # Infrastructure & Deployment Orchestration
@@ -187,7 +181,7 @@ Homo_project/
 │   ├── nginx.conf             # Production Nginx reverse-proxy configuration
 │   └── gateway/               # Kong API Gateway declarative routing rules (kong.yml)
 ├── test/                      # Unified Test Harness
-│   ├── run_tests.sh           # Backend test runner (113 tests)
+│   ├── run_tests.sh           # Root unittest runner
 │   └── test_*.py              # Modular test suites (security, auth, booking, multi-tenant, platform management)
 ├── doc/                       # System Architecture, HLD/LLD diagrams, and technical reviews
 ├── scripts/                   # Developer utilities and holiday synchronization scripts
@@ -204,8 +198,8 @@ Before launching locally, ensure you have the following installed:
 
 - **Node.js**: `>= 20.x` (check with `node -v`)
 - **npm**: `>= 10.x` (check with `npm -v`)
-- **Python**: `>= 3.10` (Python 3.10, 3.11, 3.12, 3.13, and 3.14 fully supported; check with `python3 --version`)
-- **Docker & Docker Compose**: *(Optional, required only for full containerized microservice stack)*
+- **Python**: Use a version compatible with the pinned packages in `backend/requirements.txt`; cross-version support has not been certified here.
+- **Docker & Docker Compose**: Optional for local container testing; this is not a production deployment recipe.
 
 ---
 
@@ -229,11 +223,11 @@ cp backend/.env.example backend/.env
 cp .env.example .env
 ```
 
-The system operates out-of-the-box in local development mode with built-in zero-config JSON persistence in `backend/data/`. No external API keys or external database setup are required to start immediately.
+Synthetic local development can run without external provider keys or PostgreSQL. Some backend paths use JSON stores under `backend/data/`; that does not make the store safe for clinical use or prove that PostgreSQL-backed paths behave the same way.
 
 ---
 
-### Step 2: Backend Setup (Python 3.10 - 3.14)
+### Step 2: Backend Setup
 
 1. **Initialize Python Virtual Environment**:
    ```bash
@@ -248,7 +242,7 @@ The system operates out-of-the-box in local development mode with built-in zero-
    # On Windows (cmd / PowerShell):
    # .\venv\Scripts\activate
 
-   # Verify Python version
+   # Verify the selected Python version is compatible with backend/requirements.txt
    python --version
    ```
 
@@ -345,98 +339,96 @@ with their assigned hospital; legacy records without a hospital tag are not
 included in their list and require a verified migration.
 Do not use the platform for real patient data until those gaps are resolved.
 
-Once `npm run dev:all` is running, open **`http://localhost:5173`** in your browser. You can seamlessly switch between all 3 platform tiers:
+Once `npm run dev:all` is running, open **`http://localhost:5173`** in your browser. Patient, clinic-admin, and platform-admin views are part of the same SPA; UI navigation does not guarantee backend authorization.
 
 #### 1. 🏥 Patient & Customer Portal (Public / Consumer)
 - **URL**: `http://localhost:5173/`
 - **Default View**: Public clinic landing page, doctor credentials card, and consultation slot booking.
 - **Guest / Registered Access**:
   - Book as guest directly without prior sign-in.
-  - Or sign in as demo patient: **`john@example.com`** / password: **`patient123`** (or click **"👤 Patient"** on the top demo header).
+  - Sign in only with a synthetic account explicitly provisioned for the isolated test environment; there are no supported default credentials.
 - **Core Capabilities**:
   - Auto-detected local timezone clock & candidate slot mapping.
   - Interactive multi-month calendar with Sunday *Prior Appointment Only* policy.
   - Pre-consultation symptom triage & doctor continuous care preference matching.
-  - Personal Health Records (PHR), visit summary timeline, and remedy prescriptions.
+  - Patient summary screens are present; production clinical reads are gated and not certified.
 
 #### 2. 🩺 Doctor / Clinic Admin Console (Hospital Admin & Clinical Lead)
 - **URL**: `http://localhost:5173/` $\rightarrow$ Click **"🩺 Doctor Admin"** on the top demo banner, or log in via the avatar menu.
 - **Direct Credentials**:
-  - **Agastya Lead Doctor**: **`admin@agastyahomoeo.com`** / password: **`admin123`**
-  - **General Clinic Admin**: **`admin@example.com`** / password: **`admin123`**
+  - Use an account explicitly provisioned for the isolated synthetic environment.
 - **Core Capabilities**:
-  - **Dashboard Overview**: Today's roster, active consultation status, stock alerts, and daily metrics.
-  - **Appointments Hub**: Schedule and manage daily patient consultations and walk-in OPD tokens.
-  - **Doctor Calendar & OOO**: Block out-of-office days, set morning/evening hours, and sync Indian festival feeds.
-  - **Patient Medical Records (EHR)**: Clinical case records, remedy prescription slips, and clinical media uploads.
-  - **Dispensary & Inventory**: Medicine stock levels, multi-medicine batch ordering, and real-time logistics tracking.
-  - **Billing & Invoices**: Generate invoices, enter UTR bank transaction references, and confirm payment status.
-  - **Customization**: Doctor profile, clinic details, feedback moderation, and security passcodes (patient feature toggles are locked to Super Admin).
+  - **Dashboard Overview**: Summary cards for roster, consultation, inventory, and activity; values depend on the selected mock/API path.
+  - **Appointments Hub**: Appointment and walk-in management UI; connected persistence and notification flows require separate verification.
+  - **Doctor Calendar & OOO**: Calendar blocking UI and selected APIs exist; external calendar synchronization is not implemented/verified.
+  - **Patient Medical Records (EHR)**: UI exists; real-data record/media operations are restricted pending verified authorization and storage.
+  - **Dispensary & Inventory**: Inventory and batch-order screens exist; live stock, durable fulfillment, and logistics tracking are not verified.
+  - **Billing & Invoices**: UI and routes exist; durable production billing and payment processing are not verified.
+  - **Customization**: Profile, clinic details, and feedback screens exist; feature-toggle authorization and passcode flows are not a production security boundary.
 
 #### 3. ⚡ Super Admin Dashboard (Cross-Hospital Multi-Tenant Governance)
 - **URL**: Click the **"⚡ Super Admin"** badge in the top navigation bar, or log in.
-- **Direct Credentials**: **`superadmin@platform.ehr`** (or `superadmin@platform.internal`) / password: **`admin123`**
+- **Account**: Use only a `super_admin` account provisioned in the isolated test environment. No default account/password is supported.
 - **Core Capabilities**:
-  - **Platform Statistics**: Total active hospitals, onboarded physicians, platform-wide appointments, and patient volume.
-  - **Multi-Tenant Hospital Fleet**: Live facility cards with real-time badges (Online Payments, Google Reviews, AI Bot).
-  - **3-Tier Master Switchboard**: Granular feature enablement partitioned into:
+  - **Platform Statistics**: Summary cards are displayed; data may be synthetic or API-derived and is not an operational metric guarantee.
+  - **Tenant Overview**: Facility cards and capability flags are present; badges do not prove provider connectivity.
+  - **Feature Switchboard**: Configuration controls are present; server-side enforcement is not consistent across all workflows:
     1. *Hospital Platform Features* (Dispensary E-Commerce, Telemedicine OPD, Google Review Prompts).
     2. *Doctor Portal Features* (AI VoiceStudio, Prescription Scan, Classical Case JSON, Contact Policies).
     3. *Patient Portal Features* (Clinical Records, Billing History, Payment Gateway, Bot, Profile Edit).
-  - **Dynamic "+ Onboard Hospital" Wizard**: Decomposed 5-step modal for provisioning new hospital facilities, lead doctors, branding (logo, banner, theme colors), and custom domain slugs.
+  - **Hospital Onboarding Wizard**: UI and API routes exist; durable provisioning, staff-account creation, and custom-domain routing are not verified end to end.
 
 ---
 
-### Step 5: Database Setup (PostgreSQL / Supabase)
+### Step 5: Database Setup (Optional for synthetic UI work)
 
 #### Option A: Zero-Config Local Development (Default)
-The application automatically starts with local file persistence in `backend/data/` if PostgreSQL is not detected. No database installation is required for quick prototyping.
+Local JSON/demo behavior may be available without PostgreSQL. Do not treat JSON fallback as safe offline clinical persistence or as proof that the same flow works against PostgreSQL.
 
-#### Option B: Self-Hosted PostgreSQL / Supabase
-To run a production-identical PostgreSQL database with full GIN indexing and Row-Level Security:
+#### Option B: Local PostgreSQL / Supabase-compatible stack
 
 ```bash
 # Start only the PostgreSQL database and PostgREST API
 docker compose -f infra/docker-compose.yml up -d db rest
 ```
 
-The database container will automatically execute `db/schema.sql` and `db/seeds/001_seed_initial_data.sql`.
+On a fresh database volume, Compose mounts `db/schema.sql` and the seed into PostgreSQL initialization. Existing volumes are not reinitialized automatically. Review [db/README.md](db/README.md) and migrations before applying changes; this local stack is not production-identical.
 
 ---
 
-### Step 6: Full Containerized Stack (Docker Compose)
+### Step 6: Local Container Stack (Docker Compose)
 
-To spin up the entire microservice fleet in Docker (PostgreSQL, PostgREST, GoTrue Auth, Storage, Kong Gateway, Studio GUI, Backend, and Frontend):
+To start the configured local containers:
 
 1. **Ensure root `.env` is configured**:
    ```bash
    cp .env.example .env
    ```
 
-2. **Launch all 8 container services in detached mode**:
+2. **Launch the configured services**:
    ```bash
    docker compose -f infra/docker-compose.yml up --build -d
    ```
 
-#### 🚢 Microservice Fleet Map
+#### Local service map
 
 | Service | Container Name | Host URL / Port | Internal Architecture Role |
 | :--- | :--- | :--- | :--- |
-| **Frontend UI** | `agastya-ehr-frontend` | `http://localhost:5173` | React 19 SPA, dynamic tenant theme, multi-role portal |
-| **FastAPI Backend** | `agastya-ehr-backend` | `http://localhost:8000` | Asynchronous Python 3.14 core, RBAC, clinical logic, AI scribe |
-| **Kong API Gateway** | `agastya-ehr-gateway` | `http://localhost:54321` | Declarative reverse-proxy routing and rate-limiting |
-| **Supabase Studio GUI** | `agastya-ehr-studio` | `http://localhost:54323` | Visual database manager & schema inspector |
-| **PostgreSQL Database** | `agastya-ehr-db` | `localhost:5432` | Relational SSOT, GIN indexes, RLS, double-booking constraints |
-| **PostgREST REST API** | `agastya-ehr-rest` | `http://localhost:54321/rest/v1` | Direct SQL-to-REST translation layer |
-| **GoTrue Auth Engine** | `agastya-ehr-auth` | `http://localhost:54321/auth/v1` | Local user authentication, JWT issuer & session tokens |
-| **Storage Engine** | `agastya-ehr-storage` | `http://localhost:54321/storage/v1` | Local S3-compatible document, audio & prescription storage |
+| **Frontend UI** | Configured by Compose | `http://localhost:5173` | React SPA with role-oriented views |
+| **FastAPI Backend** | Configured by Compose | `http://localhost:8000` | One modular monolith with domain routers |
+| **Kong API Gateway** | Configured by Compose | Configured gateway URL | Routes configured database-related API traffic |
+| **Supabase Studio GUI** | Configured by Compose | Configured local URL | Local database inspection UI |
+| **PostgreSQL Database** | Configured by Compose | `localhost:5432` (if exposed) | Schema-backed persistence when initialized; policy and runtime behavior require verification |
+| **PostgREST REST API** | Configured by Compose | Configured gateway URL | Database API; not the only application data path |
+| **GoTrue Auth Engine** | Configured by Compose | Configured gateway path | Present in local topology; not proof that the app uses it for all authentication |
+| **Storage Engine** | Configured by Compose | Configured gateway path | Local storage service; end-to-end clinical media persistence is not verified |
 
 To view real-time fleet logs:
 ```bash
 docker compose -f infra/docker-compose.yml logs -f
 ```
 
-To stop the microservice fleet:
+To stop the local container stack:
 ```bash
 docker compose -f infra/docker-compose.yml down
 ```
@@ -448,51 +440,46 @@ docker compose -f infra/docker-compose.yml down
 Run tests, linters, and architectural checks across the entire stack from the root directory:
 
 ```bash
-# Run ALL 280 tests (Backend 132 + Frontend 148)
+# Run backend, then frontend tests (backend currently requires configured dependencies)
 npm run test:all
 
-# Run only Python Backend Tests (132 test cases across 8 suites)
+# Run Python backend tests
 npm run test:backend
-# Or directly: ./test/run_tests.sh
 
-# Run only Frontend Vitest Suite (148 test cases across 16 test files)
+# Run frontend Vitest suite
 npm run test:frontend
 
-# Enforce Feature-Sliced Architecture Boundaries & Dependency Direction
-node frontend/scripts/check-architecture.mjs
+# Check frontend domain boundaries (currently reports a cross-domain import)
+npm --prefix frontend run check:arch
 
 # Run Fast Frontend Linter (oxlint)
 npm run lint
 
-# Compile and Type-Check Production Frontend Bundle (tsc -b && vite build)
+# Type-check and build the frontend (does not certify production readiness)
 npm run build
 ```
 
+**Latest local result (2026-11-27):** `npm run test:frontend` passed (44 files; 233 passed, 3 skipped); `npm --prefix frontend run build` passed. `npm --prefix frontend run check:arch` failed on `tenant-governance/pages/JoinHospitalPage.tsx` importing an internal IAM component. `npm run test:all` stopped in the backend suite: 23 errors, including missing `aiofiles`, and one invalid Fernet key in a production-config test. Re-run these checks in the target CI environment; the counts/results above are a dated local snapshot.
+
 ---
 
-## 🏥 Dynamic Multi-Tenant Hospital & Doctor Roster
+## 🏥 Tenant Configuration
 
-The platform features strict multi-tenant isolation with zero hardcoded sensitive data or doctor leakages:
+Tenant configuration, branding, and assigned-partner UI are implemented. Complete tenant isolation is not certified:
 
 1. **Resolution Methods**:
-   - **Query Parameter**: `http://localhost:5173/?tenant=agastya` or `http://localhost:5173/?tenant=apollo`
-   - **Subdomain Routing**: `agastya.yourdomain.com` vs `apollo.yourdomain.com`
-   - **HTTP Header**: `X-Tenant-ID: agastya` (sent with REST API calls)
-   - **Navbar Switcher**: Interactive switcher dropdown on the top navigation bar.
+   - Tenant ID/config selection is available for demo and onboarding flows; it does not provision an account or authorize access.
+   - Authenticated patient/admin portal mounting uses `frontend/src/app/AssignedPartnerGate.tsx`.
 
 2. **Decoupled Tenant Schemas**:
-   - Hospital configurations: `backend/data/hospitals.json`
-   - Doctor rosters: `backend/data/doctors.json`
+   - Local/demo hospital and doctor data may be stored in JSON files under `backend/data/`; these are runtime stores, not source fixtures or a verified production database.
    - Frontend tenant definitions: `frontend/src/core/config/tenants/` & `@core/tenancy`
 
 3. **Tailored Bio vs Hospital Summary**:
-   - Doctor bio is tailored to the physician's clinical degrees, experience, and certifications.
-   - Hospital summary is dynamically customized per healthcare organization (e.g., NABH accreditation, foundation date, facility highlights).
-   - Specialties list is cleanly partitioned at both doctor and hospital levels without duplicate entries.
+   - Profile and branding screens support configured tenant metadata. Validate actual response values and persistence before relying on them.
 
 4. **Super Admin Multi-Tenant Governance**:
-   - Navigate to `/super-admin` (Login: `superadmin@platform.internal`).
-   - Dynamically onboard new hospitals (`POST /api/v1/hospitals`) and doctors (`POST /api/v1/doctors`) with custom branding, themes, phone numbers, and consultation fees without server restarts.
+   - Use `/super-admin` with an explicitly provisioned test account. Hospital/doctor onboarding paths exist, but do not assume production persistence or staff-account provisioning.
 
 ---
 
@@ -507,21 +494,20 @@ Homeopathic consultations operate on a unified single source of truth in clinic 
 
 ---
 
-## 🛡️ Zero-PHI Crash Telemetry & Error Boundary
+## 🛡️ Diagnostics and Error Boundaries
 
 - **Client Error Boundary**: React 19 `DashboardErrorBoundary` catches unhandled rendering errors and displays a user-friendly recovery UI with retry and report buttons.
-- **Zero-PHI Sanitization**: The telemetry client (`frontend/src/core/observability/telemetry.ts`) aggressively scrubs patient names, emails, phone numbers, UUIDs, and JWTs from stack traces and URLs before transmission.
-- **Telemetry Ingestion API**: Backend route `POST /api/telemetry/report` captures sanitized error telemetry into the forensic audit trail (`audit_traces.jsonl`) with unique incident IDs (`#inc-XXXXXX`).
+- **Sanitization intent**: Telemetry code attempts to remove sensitive values; this is not a guaranteed PHI-exclusion boundary.
+- **Telemetry ingestion API**: `POST /api/v1/telemetry/report` accepts diagnostics. It is not a clinical audit ledger.
 
 ---
 
-## 🔒 Security & HIPAA Compliance
+## 🔒 Security and privacy limitations
 
-- **Atomic Double-Booking Prevention**: Database-level unique constraint on `(start_time, doctor_title)` preventing race conditions under high concurrency.
-- **Role-Based Access Control (RBAC)**: Strict separation between `super_admin`, `admin`, `patient`, and `guest` roles.
-- **Input Sanitization**: Pydantic v2 schemas sanitize and strip HTML/XSS and enforce numeric bounds on all billing and clinical endpoints.
-- **PHI Data Protection Guard**: The `mobile_patient_view` database view strips raw audio and local disk paths before mobile access.
-- **Forensic Audit Logging**: Every request is tagged with `X-Trace-ID` and `X-Session-ID` headers and logged to `backend/data/audit_traces.jsonl`.
+- The source contains role/permission checks, schema validation, audit middleware, and selected tenant filters. Their presence does not establish consistent resource-level authorization.
+- Database views and constraints do not replace authenticated access controls, safe grants, verified persistence, or tenant-scoped database policies.
+- Logs and diagnostic payloads require a privacy review before sharing.
+- No HIPAA, privacy, security, production concurrency, or disaster-recovery certification is claimed.
 
 ---
 

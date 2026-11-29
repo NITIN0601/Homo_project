@@ -71,6 +71,14 @@ export const BookingPolicies: React.FC<Props> = ({ hospitalId, onChange }) => {
               </summary>
               <div className="whitespace-pre-wrap text-sm text-stone-700 mt-3">{policies[key]}</div>
             </details>
+            <a
+              href={key === "terms" ? "/terms" : "/privacy-policy"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block text-sm text-emerald-700 underline underline-offset-2"
+            >
+              {key === "terms" ? "View clinic Terms and Conditions" : "View clinic Privacy Policy"} (opens in a new tab)
+            </a>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" checked={accepted[key]} disabled={!opened[key] && !accepted[key]}
                 onChange={(event) => updateAcceptance(key, event.target.checked)} />

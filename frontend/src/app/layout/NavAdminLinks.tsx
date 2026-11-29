@@ -18,7 +18,7 @@ export const NavAdminLinks: React.FC<NavAdminLinksProps> = ({
   onAdminNav,
 }) => {
   return (
-    <div className="flex items-center gap-1.5 py-1 w-max min-w-full" role="tablist" aria-label="Doctor Admin Navigation">
+    <div className="flex flex-wrap items-center justify-center gap-1.5 py-1" role="tablist" aria-label="Doctor Admin Navigation">
       {/* 1. Dashboard */}
       <button
         id="admin-nav-dashboard"

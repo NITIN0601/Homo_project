@@ -6,7 +6,6 @@ import { useTenant } from "@core/tenancy";
 import { useFeatureGate } from "../../../core/tenancy";
 import type { PlacedOrder } from "@core/types";
 import { Button } from "../../../shared/ui";
-import { api } from "@app/api/apiServiceFacade";
 import {
   CartItemList,
   OrderSummary,
@@ -32,10 +31,6 @@ const CartPage: React.FC = () => {
     setPlacedOrderDetails(order);
     setIsCheckoutModalOpen(false);
 
-    // Dynamically sync order to backend persistence
-    api.orders.create(order as unknown as Record<string, unknown>).catch((err) => {
-      console.warn("Backend order sync notice:", err);
-    });
   };
 
   // Order Placed Success View with 3rd Party Logistics Tracking ID

@@ -31,7 +31,7 @@ export const NavUserControls: React.FC<NavUserControlsProps> = ({
   avatarRef,
 }) => {
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center justify-end gap-2 min-w-0 max-w-full">
       {/* Environment Mode Badge */}
       {USE_MOCK_DATA ? (
         <span className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">

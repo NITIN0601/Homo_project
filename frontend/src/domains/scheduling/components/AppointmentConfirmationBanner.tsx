@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useAuth, useScheduling } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import { Button, Badge } from "../../../shared/ui";
-import { THEME_GRADIENTS } from "../../../core/config";
+import { THEME_GRADIENTS, USE_MOCK_DATA } from "../../../core/config";
 import { api } from "@app/api/apiServiceFacade";
 import type { AppointmentPayload } from "@core/types";
 
@@ -121,7 +121,7 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
           ✅
         </div>
         <div>
-          <h2 className="font-extrabold text-xl leading-tight">{payload.status === "Pending" ? "Slot Reserved — Reception Assignment Pending" : "Appointment Confirmed!"}</h2>
+          <h2 className="font-extrabold text-xl leading-tight">{USE_MOCK_DATA ? "Demo Booking Saved" : payload.status === "Pending" ? "Slot Reserved — Reception Assignment Pending" : "Appointment Confirmed!"}</h2>
           <p className="text-emerald-100 text-xs mt-1">
             Booking saved for <strong>{payload.patientDetails.email}</strong>. {payload.calendarDelivery || "Check calendar invitation details with reception."}
           </p>
@@ -155,20 +155,22 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
           <div className="flex items-center justify-between pt-1 gap-2 flex-wrap">
             <Button
               onClick={handleResendEmail}
+              disabled={USE_MOCK_DATA}
               isLoading={resending}
               variant="ghost"
               size="sm"
               className="text-emerald-800 hover:text-emerald-950 underline px-0"
             >
-              📧 Resend Email Confirmation
+              {USE_MOCK_DATA ? "Email unavailable in demo" : "📧 Resend Email Confirmation"}
             </Button>
             <Button
               onClick={handleWhatsAppConfirm}
+              disabled={USE_MOCK_DATA}
               variant="primary"
               size="sm"
               className="bg-[#25D366] hover:bg-[#20bd5a] text-white border-transparent"
             >
-              <span>📱</span> Receive on WhatsApp
+              <span>📱</span> {USE_MOCK_DATA ? "WhatsApp unavailable in demo" : "Receive on WhatsApp"}
             </Button>
           </div>
 
@@ -198,7 +200,7 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
         </div>
 
         {/* Guest Mode: Progressive Account Activation Card */}
-        {!authUser && (
+        {!authUser && !USE_MOCK_DATA && (
           <div className="bg-emerald-50/90 border border-emerald-200 rounded-2xl p-4 space-y-3 animate-fadeIn">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
@@ -261,7 +263,7 @@ export const AppointmentConfirmationBanner: React.FC<AppointmentConfirmationBann
           </div>
         )}
 
-        {payload.patientCalendarSyncRequested && (
+        {payload.patientCalendarSyncRequested && !USE_MOCK_DATA && (
           <div className="flex items-center gap-2.5 bg-emerald-50 border border-emerald-200/60 rounded-2xl px-4 py-3">
             <span className="text-xl">📅</span>
             <div className="text-xs">

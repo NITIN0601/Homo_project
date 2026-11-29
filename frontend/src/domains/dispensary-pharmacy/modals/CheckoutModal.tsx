@@ -9,6 +9,7 @@ import {
   COMMERCE_CONFIG,
   calculateOrderPricing,
   THEME_GRADIENTS,
+  USE_MOCK_DATA,
   type PaymentMethodId,
 } from "../../../core/config";
 import { formatINR, formatDateTime, splitFullName } from "../../../shared/utils/format";
@@ -75,6 +76,7 @@ const CheckoutModalBody: React.FC<Omit<CheckoutModalProps, "isOpen">> = ({
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!USE_MOCK_DATA) return;
 
     const nameVal = validateFullName(addressData.fullName);
     if (!nameVal.isValid) {
@@ -156,16 +158,21 @@ const CheckoutModalBody: React.FC<Omit<CheckoutModalProps, "isOpen">> = ({
           <button
             type="submit"
             form="checkout-form"
-            disabled={processing}
+            disabled={!USE_MOCK_DATA || processing}
             className="w-full py-3.5 rounded-xl font-black text-sm text-white btn-shadow transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ background: THEME_GRADIENTS.PRIMARY }}
           >
-            {processing ? "Processing Order & Generating Tracking ID…" : `Pay ${formatINR(total)} & Place Order →`}
+            {!USE_MOCK_DATA ? "Checkout unavailable" : processing ? "Simulating order…" : `Simulate ${formatINR(total)} Order →`}
           </button>
         </div>
       }
     >
       <form id="checkout-form" onSubmit={handleFormSubmit} className="space-y-6 text-xs">
+        {!USE_MOCK_DATA ? (
+          <div role="alert">Checkout is unavailable until payment and fulfillment are verified.</div>
+        ) : (
+          <>
+        <div role="status">Demo only: no payment or shipment will be made.</div>
         {/* Delivery Address Section */}
         <DeliveryAddressForm
           data={addressData}
@@ -186,6 +193,8 @@ const CheckoutModalBody: React.FC<Omit<CheckoutModalProps, "isOpen">> = ({
           newCardData={newCardData}
           onNewCardDataChange={handleNewCardChange}
         />
+          </>
+        )}
       </form>
     </Modal>
   );

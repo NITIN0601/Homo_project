@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { USE_MOCK_DATA } from "@core/config";
 import { useTenant } from "@core/tenancy";
 import { fetchGoogleReviews, type GooglePlaceReviews } from "../api/googleReviewsService";
-import { GoogleReviewsCarousel } from "../components/GoogleReviewsCarousel";
+import { GoogleReviewsCarousel, ReviewsCarousel } from "../components/GoogleReviewsCarousel";
 
 type ReviewState =
   | { tenantId: string; placeId: string; status: "loading" }
@@ -49,11 +49,36 @@ export const GoogleReviewsPage: React.FC = () => {
       {!enabled ? (
         <p>Google reviews are not enabled for this clinic.</p>
       ) : USE_MOCK_DATA ? (
-        <p>Google reviews are not loaded in demo mode.</p>
+        <section aria-label="Sample reviews" className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50 p-5">
+          <div>
+            <h2 className="font-bold text-stone-900">Sample reviews</h2>
+            <p className="mt-1 text-sm text-stone-700">
+              These fictional examples demonstrate the layout. They are not patient feedback or Google reviews.
+              Live reviews are not loaded in demo mode.
+            </p>
+          </div>
+          <ReviewsCarousel
+            label="Sample reviews carousel"
+            count={2}
+            renderReview={(index) => (
+              <article aria-label={`Sample review ${index + 1} of 2`} className="space-y-2 rounded-xl border border-stone-200 bg-white p-4">
+                <p className="font-semibold text-stone-900">Sample reviewer {index + 1}</p>
+                <p className="text-sm text-stone-600">Example review text shown for demonstration only.</p>
+              </article>
+            )}
+          />
+        </section>
       ) : !placeId ? (
         <p>This clinic has not configured its Google Place ID.</p>
       ) : !currentState || currentState.status === "loading" ? (
-        <p role="status">Loading Google reviews…</p>
+        <div role="status" className="space-y-3 rounded-2xl border border-stone-200 bg-white p-5">
+          <p className="text-sm font-semibold text-stone-700">Loading Google reviews…</p>
+          <div aria-hidden="true" className="space-y-3 motion-safe:animate-pulse">
+            <div className="h-4 w-1/3 rounded bg-stone-200" />
+            <div className="h-4 w-full rounded bg-stone-100" />
+            <div className="h-4 w-2/3 rounded bg-stone-100" />
+          </div>
+        </div>
       ) : currentState.status === "error" ? (
         <p role="alert">{currentState.message}</p>
       ) : (

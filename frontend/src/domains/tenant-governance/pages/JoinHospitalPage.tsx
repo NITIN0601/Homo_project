@@ -4,7 +4,7 @@ import { useTenant } from "@core/tenancy";
 import { Button, Card, Input } from "../../../shared/ui";
 import { api } from "@app/api/apiServiceFacade";
 import { USE_MOCK_DATA } from "@core/config";
-import { MfaVerificationForm } from "../../iam-auth/components/MfaVerificationForm";
+import { MfaVerificationForm } from "@domains/iam-auth";
 
 export const JoinHospitalPage: React.FC = () => {
   const { login } = useAuth();

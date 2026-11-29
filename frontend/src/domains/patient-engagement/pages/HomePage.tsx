@@ -198,7 +198,7 @@ const HomePage: React.FC = () => {
           </p>
 
           <p className="text-[11px] text-stone-500 pt-1 border-t border-stone-100 italic">
-            💬 {OFFICE_HOURS.EMERGENCY}
+            💬 For appointments, walk-in inquiries and queries, call or WhatsApp {hospital.phone}.
           </p>
         </div>
       </div>

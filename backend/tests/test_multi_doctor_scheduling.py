@@ -1,6 +1,6 @@
 import unittest
-from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from unittest.mock import patch
 
 from core.security import create_access_token
@@ -54,6 +54,33 @@ class TestMultiDoctorScheduling(unittest.TestCase):
     def save_blocks(self, blocks):
         self.blocks[:] = deepcopy(blocks)
         return deepcopy(self.blocks)
+
+    def test_appointment_lists_require_matching_staff_tenant_even_for_default(self):
+        @self.client.app.middleware("http")
+        async def tenant_header(request, call_next):
+            request.state.hospital_id = request.headers.get("X-Hospital-ID")
+            return await call_next(request)
+
+        appointments = [
+            {"id": "default-record", "hospitalId": "default", "patientId": "patient-a"},
+            {"id": "other-record", "hospitalId": "clinic-b", "patientId": "patient-a"},
+            {"id": "unassigned-record"},
+        ]
+        users = (
+            ({"role": "admin", "hospital_id": "default"}, ["default-record"]),
+            ({"role": "staff", "hospital_id": "default", "permissions": ["appointments.read"]}, ["default-record"]),
+            ({"role": "admin", "hospital_id": "clinic-b"}, ["other-record"]),
+            ({"role": "patient", "id": "patient-a", "hospital_id": "default"}, ["default-record"]),
+            ({"role": "admin"}, []),
+        )
+        with patch.object(scheduling, "fetch_appointments_from_supabase", return_value=appointments), \
+             patch.object(scheduling, "save_appointment"):
+            for user, expected in users:
+                with self.subTest(user=user):
+                    headers = {"Authorization": "Bearer " + create_access_token(user), "X-Hospital-ID": "clinic-b"}
+                    response = self.client.get("/appointments", headers=headers)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual([item["id"] for item in response.json()], expected)
 
     def block(self, doctor_id="doctor-a", **overrides):
         return self.client.post("/blocked-dates", headers=self.headers, json=[{

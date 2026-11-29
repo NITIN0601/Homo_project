@@ -1,5 +1,5 @@
 import { apiFetch, serverFetch, USE } from "../../../core/api/client/httpClient";
-import { HOSPITAL } from "../../../core/config";
+import { HOSPITAL, USE_MOCK_DATA } from "../../../core/config";
 import { formatDateShort } from "../../../shared/utils/format";
 import { clinicalStorageService } from "./clinicalStorageService";
 import type { PatientMedicalFile, VisitSummaryRecord, Medicine } from "@core/types";
@@ -45,7 +45,7 @@ export const clinicalService = {
     },
 
     uploadPrescription: async (patientId: string, imageUri: string): Promise<VisitSummaryRecord> => {
-      if (USE) {
+      if (USE || !USE_MOCK_DATA) {
         throw new Error("Prescription upload and parsing are not configured.");
       }
       const storedImageUri = await clinicalStorageService.uploadClinicalImage(imageUri, patientId);

@@ -75,12 +75,6 @@ export const OrderSummary: React.FC<{
         Clear Cart
       </Button>
 
-      {/* Trust signals */}
-      <div className="border-t border-stone-100 pt-3 space-y-1.5 text-xs text-stone-400">
-        {["🔒 256-bit SSL Secure Checkout", "🚚 BlueDart & Delhivery Logistics", "🏥 AYUSH Certified Remedies"].map((s) => (
-          <p key={s}>{s}</p>
-        ))}
-      </div>
     </aside>
   );
 };

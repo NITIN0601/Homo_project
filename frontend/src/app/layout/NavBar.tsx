@@ -74,35 +74,13 @@ export const NavBar: React.FC<{ isPlatformLanding?: boolean }> = ({ isPlatformLa
 
   return (
     <header
-      className="sticky top-0 z-[60] glass border-b border-white/40"
+      className="sticky top-0 z-[60] bg-white border-b border-stone-200"
       style={{ boxShadow: THEME_SHADOWS.NAV_DROPSHADOW }}
       role="banner"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center h-[60px] gap-4">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center min-h-[60px] gap-x-4 gap-y-2">
         {/* Brand */}
         <NavBrand hospital={hospital} onBrandClick={handleBrandClick} isPlatformDashboard={activePage === "super-admin-dashboard"} isPlatformLanding={isPlatformLanding} />
-
-        {/* Navigation links (Desktop md:) */}
-        {!isAdminPage && (
-          <nav className="hidden md:flex items-center gap-1.5 ml-4 overflow-x-auto scrollbar-hide flex-shrink min-w-0" aria-label="Main navigation">
-            {isSuperAdmin ? (
-              <div className="flex items-center gap-2 text-xs font-bold text-stone-700 bg-indigo-50/90 border border-indigo-200/80 px-3.5 py-1 rounded-full shadow-2xs">
-                <span className="text-indigo-600">⚡</span>
-                <span className="text-indigo-950 font-black tracking-wide uppercase text-[10px]">Platform Controller</span>
-                <span className="text-stone-300">|</span>
-                <span className="text-stone-500 font-medium text-[11px]">Multi-Tenant Fleet Governance</span>
-              </div>
-            ) : !isPlatformLanding ? (
-              <NavPatientLinks
-                activePage={activePage}
-                authUser={authUser}
-                onNavigate={navigateTo}
-              />
-            ) : null}
-          </nav>
-        )}
-
-        <div className="flex-1 min-w-1" />
 
         {/* User Controls, Role Badges, Cart & Profile */}
         <NavUserControls
@@ -118,9 +96,30 @@ export const NavBar: React.FC<{ isPlatformLanding?: boolean }> = ({ isPlatformLa
         />
       </div>
 
+      {!isAdminPage && (isSuperAdmin || !isPlatformLanding) && (
+        <div className="hidden md:block border-t border-stone-200 bg-white">
+          <nav className="max-w-7xl mx-auto px-4 sm:px-6 py-1 flex flex-wrap items-center justify-center gap-1.5" aria-label="Main navigation">
+            {isSuperAdmin ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-stone-700 bg-indigo-50/90 border border-indigo-200/80 px-3.5 py-1 rounded-full shadow-2xs">
+                <span className="text-indigo-600">⚡</span>
+                <span className="text-indigo-950 font-black tracking-wide uppercase text-[10px]">Platform Controller</span>
+                <span className="text-stone-300">|</span>
+                <span className="text-stone-500 font-medium text-[11px]">Multi-Tenant Fleet Governance</span>
+              </div>
+            ) : (
+              <NavPatientLinks
+                activePage={activePage}
+                authUser={authUser}
+                onNavigate={navigateTo}
+              />
+            )}
+          </nav>
+        </div>
+      )}
+
       {isAdminPage && (
-        <div className="hidden md:block border-t border-stone-200/60 bg-white/40">
-          <nav className="max-w-7xl mx-auto px-4 sm:px-6 overflow-x-auto scrollbar-hide" aria-label="Main navigation">
+        <div className="hidden md:block border-t border-stone-200 bg-white">
+          <nav className="max-w-7xl mx-auto px-4 sm:px-6" aria-label="Main navigation">
             <NavAdminLinks
               activePage={activePage}
               adminTab={adminTab}

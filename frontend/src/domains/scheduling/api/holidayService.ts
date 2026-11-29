@@ -5,6 +5,8 @@
  * and built-in offline static Indian holidays fallback to ensure zero UI freezes.
  */
 
+import { USE_MOCK_DATA } from "../../../core/config";
+
 export interface DynamicHoliday {
   date: string; // "YYYY-MM-DD"
   name: string;
@@ -145,6 +147,7 @@ function getStaticIndianHolidays(year: number): DynamicHoliday[] {
  * Fetch Indian holidays dynamically for a given year.
  */
 export async function fetchIndianHolidays(year: number): Promise<DynamicHoliday[]> {
+  if (USE_MOCK_DATA) return getStaticIndianHolidays(year);
   // 1. Check in-memory cache
   if (memoryCache.has(year)) {
     return memoryCache.get(year)!;

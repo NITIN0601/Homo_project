@@ -9,6 +9,10 @@ const requests = vi.hoisted(() => ({ getBookingPolicies: vi.fn(), book: vi.fn(),
 const session = vi.hoisted(() => ({ user: null as null | {
   id: string; name: string; email: string; phone: string; role: "patient";
 } }));
+vi.mock("../core/config", async (original) => ({
+  ...await original<typeof import("../core/config")>(),
+  USE_MOCK_DATA: false,
+}));
 vi.mock("@app/api/apiServiceFacade", () => ({ api: { appointments: requests } }));
 vi.mock("@app/store", () => ({
   useAuth: () => ({ authUser: session.user }),

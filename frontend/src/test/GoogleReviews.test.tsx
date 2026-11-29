@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
+  mockMode: false,
   tenant: {
     id: "clinic-a",
     name: "Clinic A",
@@ -15,7 +16,7 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("@core/config", async (original) => {
   const module = await original<typeof import("../core/config")>();
-  return { ...module, USE_MOCK_DATA: false };
+  return { ...module, get USE_MOCK_DATA() { return fixtures.mockMode; } };
 });
 vi.mock("@core/tenancy", () => ({ useTenant: () => ({ tenant: fixtures.tenant }) }));
 vi.mock("../core/tenancy", () => ({ useTenant: () => ({ tenant: fixtures.tenant }) }));
@@ -56,6 +57,7 @@ describe("Google review navigation and display", () => {
   let root: Root;
 
   beforeEach(() => {
+    fixtures.mockMode = false;
     fixtures.tenant = {
       id: "clinic-a",
       name: "Clinic A",
@@ -101,6 +103,37 @@ describe("Google review navigation and display", () => {
     expect(container.querySelector('a[href="https://maps.google.com/review-a"]')).not.toBeNull();
     expect(container.querySelector('a[href="https://maps.google.com/profile"]')).not.toBeNull();
     expect(container.querySelector('img[alt="Google Maps"]')).not.toBeNull();
+  });
+
+  it("shows fictional examples in demo mode without fetching live reviews", async () => {
+    fixtures.mockMode = true;
+    await act(async () => root.render(<GoogleReviewsPage />));
+    expect(container.textContent).toContain("Sample reviews");
+    expect(container.textContent).toContain("not patient feedback or Google reviews");
+    expect(container.textContent).toContain("Live reviews are not loaded in demo mode");
+    expect(fixtures.fetchReviews).not.toHaveBeenCalled();
+  });
+
+  it("cycles through sample reviews in both directions", async () => {
+    fixtures.mockMode = true;
+    await act(async () => root.render(<GoogleReviewsPage />));
+    const next = container.querySelector<HTMLButtonElement>('button[aria-label="Next review"]')!;
+    const previous = container.querySelector<HTMLButtonElement>('button[aria-label="Previous review"]')!;
+    expect(container.textContent).toContain("Sample reviewer 1");
+    act(() => next.click());
+    expect(container.textContent).toContain("Sample reviewer 2");
+    act(() => next.click());
+    expect(container.textContent).toContain("Sample reviewer 1");
+    act(() => previous.click());
+    expect(container.textContent).toContain("Sample reviewer 2");
+    expect(fixtures.fetchReviews).not.toHaveBeenCalled();
+  });
+
+  it("shows a loading placeholder while live reviews are pending", async () => {
+    fixtures.fetchReviews.mockImplementationOnce(() => new Promise(() => {}));
+    await act(async () => root.render(<GoogleReviewsPage />));
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("Loading Google reviews");
+    expect(container.textContent).not.toContain("Sample reviews");
   });
 
   it("navigates returned reviews and filters only that selection by rating", async () => {

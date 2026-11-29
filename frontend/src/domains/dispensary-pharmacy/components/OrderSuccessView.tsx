@@ -26,9 +26,10 @@ export const OrderSuccessView: React.FC<OrderSuccessViewProps> = ({
         </div>
         <div>
           <span className="text-xs font-bold uppercase tracking-widest text-emerald-600">
-            Order Confirmed &amp; Dispatched to Pharmacy
+            Simulated demo order — not dispatched
           </span>
-          <h1 className="text-2xl font-bold text-stone-800 mt-1">Thank you for your order!</h1>
+          <h1 className="text-2xl font-bold text-stone-800 mt-1">Demo order created</h1>
+          <p className="text-stone-500 text-sm">No payment was taken and no shipment was created.</p>
           <p className="text-stone-400 text-sm mt-1">
             Order Reference: <strong className="text-stone-700 font-mono">{order.id}</strong>
           </p>
@@ -61,7 +62,7 @@ export const OrderSuccessView: React.FC<OrderSuccessViewProps> = ({
             fullWidth
             className="rounded-xl border-emerald-600 text-emerald-700 hover:bg-emerald-50 font-bold"
           >
-            📦 Track Live Shipment
+            📦 View Demo Tracking
           </Button>
           <Button
             id="continue-shopping-btn"

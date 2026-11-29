@@ -1,96 +1,19 @@
-# Phase 3 to 7: Vertical Slices Migration Strategy
+# Phase 3: Domain Slice Organization
 
-## Overview
-This document specifies the exact refactoring sequence for all vertical slices in the application. By executing these one slice at a time, we ensure **100% test passing, zero regressions, and continuous deployment capability**.
+**Status reviewed:** 2026-11-27 — the current frontend is organized into domain folders; migration completion and dependency-boundary conformance are partial.
 
----
+## Current domain areas
 
-## Status Tracker & Progress Matrix
+The source tree contains `iam-auth`, `tenant-governance`, `scheduling`, `clinical-ehr`, `dispensary-pharmacy`, `billing-finance`, and `patient-engagement` under `frontend/src/domains/`. Application composition lives under `frontend/src/app/`; cross-domain infrastructure lives under `frontend/src/core/`.
 
-| Slice | Name | Target Components | Status | Verification Status |
-|---|---|---|---|---|
-| **Slice 1** | Global Navigation & Shell | `NavBar`, `BottomNav`, `PageFooter`, `CookieConsentBanner` | ✅ **Completed** | Full build & test pass |
-| **Slice 2** | Scheduling & Booking | `AppointmentsPage`, `CalendarPicker` | ✅ **Completed** | Full build & test pass |
-| **Slice 3** | Pharmacy & Cart | `OrderMedicinePage`, `CartPage`, `CartDrawer` | ✅ **Completed** | Full build & test pass |
-| **Slice 4** | Medical File & Patient Portal | `VisitSummaryPage` (Tabs, Invoices, Modals) | ✅ **Completed** | 1,200 LOC deduplicated, bundle reduced 40% |
-| **Slice 5** | Doctor Admin & Clinical Modals | `AdminDashboard`, `AppointmentCancellationModal`, `PrescribeRemedyModal`, `LogisticsTimelineModal`, `UtrReconciliationModal` | ✅ **Completed** | Full build, 36 Vitest, 64 Backend, 100/100 load test |
+These folders improve organization but do not make a feature independently deployable or prove its backend flow is connected. Some callers still bypass shared transport. The architecture checker currently detects a tenant-governance import into internal IAM code.
 
----
+## Migration guidance
 
-## Slice 1: Global Navigation, Modals & Shell
-- **Target Files**:
-  - [`src/components/NavBar.tsx`](src/components/NavBar.tsx)
-  - [`src/components/BottomNav.tsx`](src/components/BottomNav.tsx)
-  - [`src/components/AuthPanel.tsx`](src/components/AuthPanel.tsx)
-  - [`src/components/PageFooter.tsx`](src/components/PageFooter.tsx)
-  - [`src/components/CookieConsentBanner.tsx`](src/components/CookieConsentBanner.tsx)
-- **Refactoring Scope**:
-  - Replace raw buttons with `<Button variant="ghost" | "primary">`.
-  - Replace raw auth modals with `<Modal>` primitive.
-  - Dynamically load hospital name, logo, phone number, and address from active `HospitalTenantConfig`.
-  - Replace raw badge pill counters with `<Badge variant="warning">`.
+- Keep feature UI, state, and API modules with the owning domain.
+- Export cross-domain dependencies through stable public entry points.
+- Keep shared UI/platform behavior outside domain-specific modules.
+- Add or update the backend contract and wiring status as part of the same feature.
+- Remove compatibility code only after checking imports, routes, and tests.
 
----
-
-## Slice 2: Patient Scheduling & Appointment Booking
-- **Target Files**:
-  - [`src/pages/AppointmentsPage.tsx`](src/pages/AppointmentsPage.tsx)
-  - [`src/components/CalendarPicker.tsx`](src/components/CalendarPicker.tsx)
-- **Refactoring Scope**:
-  - Time slot selection grid migrated to `<Button variant="outline" | "primary" size="sm">`.
-  - Triage assessment and TypeSafe AI Jev model urgency badges migrated to `<Badge variant="...">`.
-  - Patient personal details inputs migrated to `<Input>` and `<Textarea>` (enforcing iOS 16px anti-zoom).
-  - Booking confirmation cards migrated to `<Card>`.
-
----
-
-## Slice 3: Pharmacy, Medicine Catalog & Cart
-- **Target Files**:
-  - [`src/pages/OrderMedicinePage.tsx`](src/pages/OrderMedicinePage.tsx)
-  - [`src/pages/CartPage.tsx`](src/pages/CartPage.tsx)
-  - [`src/components/CartDrawer.tsx`](src/components/CartDrawer.tsx)
-- **Refactoring Scope**:
-  - Medicine cards migrated to `<Card variant="interactive">`.
-  - Potency & quantity stepper buttons migrated to `<Button size="sm">`.
-  - Checkout form inputs migrated to `<Input>`.
-  - Stock availability badges migrated to `<Badge variant="success" | "danger">`.
-
----
-
-## Slice 4: Medical File, Visits, Billing & Patient Feedback
-- **Target Files**:
-  - [`src/pages/VisitSummaryPage.tsx`](src/pages/VisitSummaryPage.tsx)
-- **Refactoring Scope**:
-  - Tab navigation bar migrated to `<Tabs variant="pills">` (`Medical Records`, `Billing & Payment`, `Follow-up & Feedback`).
-  - Itemized consultation invoice cards and payment status pills migrated to `<Card>` and `<Badge>`.
-  - Official clinic payment receipt modal migrated to `<Modal size="lg">`.
-  - Star rating & recovery status selector migrated to reusable UI controls.
-
----
-
-## Slice 5: Doctor Admin Dashboard & Clinical Modals
-- **Target Files**:
-  - [`src/pages/AdminDashboard.tsx`](src/pages/AdminDashboard.tsx)
-  - [`src/pages/admin/OverviewTab.tsx`](src/pages/admin/OverviewTab.tsx)
-  - [`src/pages/admin/AppointmentsTab.tsx`](src/pages/admin/AppointmentsTab.tsx)
-  - [`src/pages/admin/PatientRecordsTab.tsx`](src/pages/admin/PatientRecordsTab.tsx)
-  - [`src/pages/admin/BillingInvoicesTab.tsx`](src/pages/admin/BillingInvoicesTab.tsx)
-  - Modals under `src/pages/admin/modals/`:
-    - `PrescribeRemedyModal.tsx`
-    - `AppointmentCancellationModal.tsx`
-    - `UtrReconciliationModal.tsx`
-    - `LogisticsTimelineModal.tsx`
-    - `CustomPOModal.tsx`
-- **Refactoring Scope**:
-  - All admin modals unified with `<Modal>` and `<ModalHeader>`, `<ModalContent>`, `<ModalFooter>`.
-  - Quick action buttons unified with `<Button>`.
-  - Status indicators (Verified, Pending UTR, Stock Critical) unified with `<Badge>`.
-
----
-
-## 6. Verification Protocol After Each Slice
-1. **Frontend Compilation**: `npm run build` must complete with zero errors and clean bundle sizes.
-2. **State & Reducer Suite**: `npx vitest run` must pass 100% of tests.
-3. **Backend API Suite**: `bash test/run_tests.sh` must pass all 64 endpoint tests.
-4. **Concurrency Benchmark**: `test/test_load_100_users.py` must handle 100 parallel users with 0 dropouts.
-
+For current paths and known integration gaps, see [frontend migration status](../../frontend/docs/migration/MIGRATION_MANIFEST.md) and [wiring map](../WIRING_AND_DATA_FLOW.md).

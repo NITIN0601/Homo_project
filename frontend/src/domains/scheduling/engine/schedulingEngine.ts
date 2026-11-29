@@ -133,13 +133,14 @@ export function isDayAllowed(dayName: string, availableDaysStr?: string): boolea
     return true;
   }
 
-  // Mon - Sat
-  if (clean.includes("mon – sat") || clean.includes("monday – saturday") || clean.includes("mon - sat") || clean.includes("monday to saturday")) {
-    if (d3 === "sun") {
-      // Check if Sunday has an explicit exception (e.g. "Sun by Prior Appt")
-      return clean.includes("sun");
-    }
-    return true;
+  const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+  const range = clean.match(/\b(mon|tue|wed|thu|fri|sat|sun)\w*\s*(?:[-–—]|to)\s*(mon|tue|wed|thu|fri|sat|sun)\w*\b/);
+  if (range) {
+    const start = weekdays.indexOf(range[1]);
+    const end = weekdays.indexOf(range[2]);
+    const current = weekdays.indexOf(d3);
+    const inRange = (current - start + 7) % 7 <= (end - start + 7) % 7;
+    return inRange || clean.replace(range[0], "").includes(d3);
   }
 
   return clean.includes(d3);

@@ -2,7 +2,7 @@ import React, { useState, useMemo } from "react";
 import { useAuth, useClinical } from "../../../app/store";
 import { useTenant } from "../../../core/tenancy/branding/ThemeProvider";
 import type { ConsultationInvoice } from "@core/types";
-import { HOSPITAL, DOCTOR, INDIAN_BANKS } from "../../../core/config";
+import { HOSPITAL, DOCTOR, INDIAN_BANKS, USE_MOCK_DATA } from "../../../core/config";
 import { formatCurrency, formatDateTime } from "../../../shared/utils/format";
 import { sanitizeText } from "../../../core/security/sanitize";
 import { Button, Modal, Input } from "../../../shared/ui";
@@ -54,7 +54,7 @@ export const PayConsultationModal: React.FC<PayConsultationModalProps> = ({
 
   const handlePayInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingInvoice) return;
+    if (!payingInvoice || !USE_MOCK_DATA) return;
     setIsProcessingPayment(true);
     setPaymentError(null);
 
@@ -126,6 +126,7 @@ export const PayConsultationModal: React.FC<PayConsultationModalProps> = ({
               type="submit"
               form="patient-settle-fee-form"
               variant="primary"
+              disabled={!USE_MOCK_DATA}
               isLoading={isProcessingPayment}
               className="bg-amber-500 hover:bg-amber-400 text-stone-950 font-black"
             >
@@ -136,7 +137,9 @@ export const PayConsultationModal: React.FC<PayConsultationModalProps> = ({
         ) : undefined
       }
     >
-      {payingInvoice && (
+      {payingInvoice && !USE_MOCK_DATA ? (
+        <div role="alert" className="p-6">Online payment is unavailable until server-side payment verification is configured.</div>
+      ) : payingInvoice && (
         <div className="flex flex-col">
           {/* Bill Summary Banner */}
           <div className="bg-amber-500/10 border-b border-amber-200 px-6 py-3.5 flex items-center justify-between">

@@ -1,12 +1,12 @@
 # FastAPI REST API Testing Guide
 
-Checked against the source routes and the isolated synthetic backend on **2026-11-25**. This is a testing reference, not a production-readiness certification.
+Route contracts were reviewed against source and selected isolated synthetic-backend checks on **2026-11-25**. This is a dated testing reference, not a production-readiness certification; recheck the deployed OpenAPI document before use.
 
 ## 1. Complete parameter reference
 
 - [Interactive Swagger / Try it out](http://127.0.0.1:8000/docs)
 - [OpenAPI JSON: all paths, methods, parameters, request models, and responses](http://127.0.0.1:8000/openapi.json)
-- [Demo accounts and portal URLs](RUN_AND_TEST_GUIDE.md#testing-login-reference)
+- [Synthetic test-account setup and portal URLs](RUN_AND_TEST_GUIDE.md#test-account-setup)
 
 The schema includes reception assignment, public doctor availability, and calendar-block CRUD. The two `/clinics` GET aliases remain intentionally hidden from Swagger. Operation coverage does not prove that every operation works or is production-ready.
 
@@ -47,37 +47,9 @@ export TENANT_ID="demo-hospital"
 
 For the clinic, use `demo-clinic` and the corresponding Agastya login emails. Do not confuse the canonical IDs with the display names Apollo/Agastya.
 
-### Get tokens
+### Provide short-lived test tokens
 
-These are published **synthetic demo credentials only**. Run this block in Bash; it stops if any login fails and does not print tokens.
-
-```bash
-set -euo pipefail
-
-CONTROLLER_TOKEN="$(
-  curl --fail-with-body -sS "$API_BASE/auth/login" \
-    -H "Content-Type: application/json" \
-    -d '{"email":"superadmin@example.com","password":"Admin@12345"}' |
-  python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'
-)"
-export CONTROLLER_TOKEN
-
-ADMIN_TOKEN="$(
-  curl --fail-with-body -sS "$API_BASE/auth/login" \
-    -H "Content-Type: application/json" \
-    -d '{"email":"admin.apollo@example.test","password":"Admin@1234"}' |
-  python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'
-)"
-export ADMIN_TOKEN
-
-PATIENT_TOKEN="$(
-  curl --fail-with-body -sS "$API_BASE/auth/login" \
-    -H "Content-Type: application/json" \
-    -d '{"email":"patient.apollo@example.test","password":"Patient@1234"}' |
-  python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'
-)"
-export PATIENT_TOKEN
-```
+Provision synthetic accounts in an isolated environment, then authenticate through the approved login/MFA flow. Supply the resulting `CONTROLLER_TOKEN`, `ADMIN_TOKEN`, and `PATIENT_TOKEN` only in a private shell or approved secret manager. Do not put credentials, token values, or invitation links in this guide, shell history, or source control. Use distinct accounts for each role; skip checks for roles that have not been provisioned.
 
 Login JSON requires `email` and `password`. The response contains `status`, `token`, and `profile`; inspect `profile.role` and `profile.hospital_id` before testing a partner-specific workflow.
 
@@ -194,10 +166,10 @@ In mock mode, copy `invite.token` from that response into `INVITE_TOKEN`; do not
 export INVITE_TOKEN="replace-with-the-returned-invite-token"
 curl --fail-with-body -sS "$API_BASE/auth/accept-invite" \
   -H "Content-Type: application/json" \
-  -d "{\"token\":\"$INVITE_TOKEN\",\"password\":\"Admin@1234\"}"
+  -d "{\"token\":\"$INVITE_TOKEN\",\"password\":\"$NEW_ACCOUNT_PASSWORD\"}"
 ```
 
-For a mock patient invitation, use `"role":"patient"` and the isolated-demo password `Patient@1234`; activation returns `token` and `profile`. For a PostgreSQL-backed staff invitation, activation returns a short-lived `mfa_setup_token`, an authenticator setup key, and a profile. Submit the current 6-digit code to `POST /api/v1/auth/mfa/verify` with `Authorization: Bearer <mfa_setup_token>`; only successful verification returns the normal access token. Existing-account linking and production super-admin bootstrap are not implemented.
+For a synthetic patient invitation, use `"role":"patient"` and a password supplied through the private test environment; activation returns `token` and `profile` in mock mode. For a PostgreSQL-backed staff invitation, activation returns a short-lived `mfa_setup_token`, an authenticator setup key, and a profile. Submit the current 6-digit code to `POST /api/v1/auth/mfa/verify` with `Authorization: Bearer <mfa_setup_token>`; only successful verification returns the normal access token. Existing-account linking and production super-admin bootstrap are not implemented.
 
 ### Appointment payload: two different APIs
 
@@ -316,4 +288,4 @@ The inventory covered **100 HTTP/EventSource call sites in non-test, non-mock fr
 | Multipart header conflict | The shared HTTP client defaults to JSON Content-Type even when a caller supplies FormData. A multipart-aware transport is needed before activating those uploads. |
 | Billing contract mismatch | Patient payment submission targets an admin-only invoice update; some submitted property names do not exist in the request model. Verified online-payment processing remains disabled. |
 
-**Validation boundary:** Three role logins and 19 safe API checks passed with their expected 200/403/404/422 results. The first three documented Bash blocks were also executed exactly as written: three demo logins and 11 read-only responses succeeded. All eight Bash blocks passed syntax checks, and ten request-JSON examples passed the corresponding demo Pydantic models. No successful write operation, external calendar/provider call, payment, notification, clinical upload, source runtime dataset access, production PostgreSQL check, or full clinical-isolation/load test was performed. JSON write examples were model-validated only. Missing endpoints, synchronization, response typing, persistence, invitations in production, and provider-dependent flows remain remediation work.
+**Dated validation boundary (2026-11-25):** Three role logins and 19 safe API checks returned the expected 200/403/404/422 results in the isolated synthetic environment. No successful write operation, external calendar/provider call, payment, notification, clinical upload, production PostgreSQL check, or full clinical-isolation/load test was performed. JSON write examples were model-validated only. These checks do not replace the current source-level gaps listed above or establish present runtime status.

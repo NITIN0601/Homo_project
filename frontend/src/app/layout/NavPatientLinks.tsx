@@ -37,6 +37,7 @@ export const NavPatientLinks: React.FC<NavPatientLinksProps> = ({
                 fontWeight: isActive ? 700 : 500,
               }}
               aria-label={item.ariaLabel}
+              aria-current={isActive ? "page" : undefined}
             >
               <span className="text-sm">{item.emoji}</span>
               <span>{item.label}</span>

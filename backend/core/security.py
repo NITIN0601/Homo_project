@@ -303,7 +303,7 @@ def scope_items_to_patient_or_admin(
     role = user.get("role")
     user_hospital = user.get("hospital_id")
     # Security: Authenticated doctor/admin hospital identity takes strict precedence over unverified client headers
-    if role == "staff":
+    if role in ("admin", "staff"):
         if not isinstance(user_hospital, str) or not user_hospital.strip():
             return []
         scoped_hospital = user_hospital
@@ -318,8 +318,8 @@ def scope_items_to_patient_or_admin(
         filtered_items = [
             item
             for item in items
-            if (item.get("hospitalId") or item.get("hospital_id") or "default").strip().lower() == target_hosp
-            or target_hosp in ("default", "")
+            if isinstance(item.get("hospitalId") or item.get("hospital_id"), str)
+            and (item.get("hospitalId") or item.get("hospital_id")).strip().lower() == target_hosp
         ]
 
     if role in ("admin", "super_admin"):

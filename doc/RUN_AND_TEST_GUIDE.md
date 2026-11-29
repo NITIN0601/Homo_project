@@ -1,5 +1,5 @@
-# Run & Test Guide: Running Frontend & Backend Separately or Together
-**Platform:** Enterprise Multi-Hospital Healthcare & EHR Platform (Homo_project)
+# Run & Test Guide: Local Prototype
+**Project:** Homo_project
 
 This guide provides exact commands to run, debug, and test both frontend and backend layers independently or concurrently.
 
@@ -11,8 +11,8 @@ For request parameters, JSON/multipart examples, authentication headers, expecte
 
 | Service | Default Port | Description |
 | :--- | :--- | :--- |
-| **Backend (FastAPI)** | `http://127.0.0.1:8000` | Python REST API gateway, domain microservices, & audit middleware |
-| **Frontend (Multi-Tenant SPA)** | `http://localhost:5173` | Vite development server serving Super Admin, Doctor, & Patient portals |
+| **Backend (FastAPI)** | `http://127.0.0.1:8000` | One API process with modular domain routers and middleware |
+| **Frontend (SPA)** | `http://localhost:5173` | Vite development server for public, patient, clinic-admin, and platform-admin views |
 | **Database (Supabase / Postgres)** | `http://127.0.0.1:54321` | Local Docker Compose PostgREST / PostgreSQL instance |
 
 ---
@@ -81,19 +81,11 @@ docker compose -f infra/docker-compose.yml up --build -d
 
 ### Connected API demo
 
-Use `VITE_USE_MOCK_DATA=false` for the frontend and `USE_MOCK_DATA=true` only on an isolated backend with synthetic data. This exercises normal API authentication and partner resolution rather than frontend quick-login fixtures.
+Use `VITE_USE_MOCK_DATA=false` for the frontend. For the JSON-backed synthetic API smoke test, the isolated backend may use `USE_MOCK_DATA=true`; that does not exercise PostgreSQL-backed identity. For a PostgreSQL-backed team/auth test, use `USE_MOCK_DATA=false` with the isolated database and required backend settings configured. Do not mix the two modes or infer that one validates the other.
 
-#### Testing login reference
+#### Test-account setup
 
-| Portal / partner | Canonical partner ID | Login email | Demo password |
-| --- | --- | --- | --- |
-| Platform controller (super admin) | Platform-wide | `superadmin@example.com` | `Admin@12345` |
-| The Demo Hospital (Apollo) - admin | `demo-hospital` | `admin.apollo@example.test` | `Admin@1234` |
-| The Demo Hospital (Apollo) - patient | `demo-hospital` | `patient.apollo@example.test` | `Patient@1234` |
-| The Demo Clinic (Agastya) - admin | `demo-clinic` | `admin.agastya@example.test` | `Admin@1234` |
-| The Demo Clinic (Agastya) - patient | `demo-clinic` | `patient.agastya@example.test` | `Patient@1234` |
-
-These are published, non-secret testing credentials for the isolated synthetic demo only, not production defaults. These accounts must be provisioned; the application does not automatically create them or assign default passwords. Demo display names do not change canonical IDs. Never reuse these identities or shared test passwords in production.
+There are no supported default login credentials. Provision synthetic test identities through the isolated environment's approved invitation/bootstrap flow. Do not copy passwords, one-time codes, invitation tokens, or real patient information into documentation or source control. The frontend mock quick-login fixtures are not connected-mode accounts.
 
 1. Open `http://127.0.0.1:5173/super-admin` and sign in with the controller account provisioned for the isolated backend.
 2. Enroll each partner through the controller/API; an enrolled hospital and lead-doctor profile do **not** by themselves create an admin login.
@@ -104,19 +96,19 @@ These are published, non-secret testing credentials for the isolated synthetic d
 7. Sign out between accounts, or use separate browser profiles. Open `http://127.0.0.1:5173/admin` for admin login and `http://127.0.0.1:5173/` for patient login.
 8. The shared [assigned-partner gate](../frontend/src/app/AssignedPartnerGate.tsx) loads the authenticated admin/patient's `hospital_id` from the API, registers its configuration, and selects that partner before mounting the portal. Missing assignments, unavailable/mismatched configuration, and inactive partners display an error with sign-out instead of a generic hospital.
 
-Controller patient/doctor previews remain separate from patient/admin authentication. They are previews, not proof that the corresponding account exists or that clinical-data isolation has been verified. The account model currently has a single `hospital_id`; multi-partner patient membership is not implemented.
+Controller patient/doctor previews remain separate from patient/admin authentication. They are previews, not proof that the corresponding account exists or that clinical-data isolation has been verified. The PostgreSQL team model permits multiple user-to-hospital memberships; login selects one hospital context for the issued session. The broader clinical-data access behavior across those memberships has not been fully tested.
 
-**Verification snapshot (2026-11-25):** All four isolated demo accounts were activated through API invitations and verified using both API login and the browser sign-in form. Both admins reached their named doctor consoles; both patients reached their assigned partner home pages and were denied the admin route. Cross-partner admin invitations and patient administrative login returned 403. Authenticated visit-summary reads returned 200, but legacy background polling still returns 401 and event streaming 404. No clinical records were created for these checks; clinical-data isolation and full synchronization are not certified. The demo accounts persist in the isolated backend's JSON store, not production PostgreSQL.
+**Earlier isolated smoke-test evidence (2026-11-25):** Four synthetic accounts were provisioned through API invitations and exercised via API and browser sign-in. Role-specific screens were reached; selected cross-partner/admin attempts returned 403. Visit-summary reads returned 200, while legacy background polling returned 401 and event streaming 404. No clinical records were created. This does not certify clinical-data isolation, PostgreSQL persistence, or full synchronization. Use [Wiring & Data Flow](WIRING_AND_DATA_FLOW.md) for the current known gaps.
 
 ### Multiple doctors and calendar blocking
 
-Clinic staff manage the active physician roster and select a doctor when booking an appointment. Guests may choose a doctor or reserve a slot for reception assignment. Reception assigns an available physician; treating-doctor continuity begins after a consultation, not merely confirmation.
+The UI supports clinic staff roster selection and physician-specific calendar blocking. End-to-end persistence and production concurrency controls are unverified; do not infer availability guarantees from the screens alone.
 
 In **Admin → Calendar**, choose the doctor under **Calendar to block**. Block a full day, date range, selected slots, or a time window. Only that physician becomes unavailable; colleagues remain bookable. Choose **Entire hospital / clinic** explicitly for a facility-wide holiday. Unblock and notice editing persist through authenticated, partner-scoped APIs. The inline and popup forms reuse one shared form.
 
 Existing appointments and pending reservations are protected: conflicting blocks return an error instead of silently cancelling bookings. Staff must first reassign, reschedule, or cancel the affected appointments.
 
-This is clinic-staff calendar management, not independent physician-only account access or automatic external Google Calendar leave synchronization. The synthetic backend persists blocks in JSON; production PostgreSQL persistence and distributed capacity locking remain unverified. See the [calendar API contracts](API_TESTING_GUIDE.md#doctor-specific-calendar-blocking).
+This is clinic-staff calendar management, not independent physician-only account access or automatic external Google Calendar synchronization. The [calendar API contracts](API_TESTING_GUIDE.md#doctor-specific-calendar-blocking) document known limitations.
 
 ### Standalone frontend previews
 

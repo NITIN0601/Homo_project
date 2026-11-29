@@ -8,6 +8,7 @@ import {
   MORNING_SLOTS,
   EVENING_SLOTS,
   ALL_TIME_SLOTS,
+  USE_MOCK_DATA,
 } from "../../../core/config";
 import { api } from "@app/api/apiServiceFacade";
 import {
@@ -428,6 +429,11 @@ const AppointmentsPage: React.FC = () => {
   if (confirmed) {
     return (
       <div className="py-4">
+        {USE_MOCK_DATA && (
+          <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+            Demo booking saved in this browser only. No real appointment, payment, email, or calendar event was created.
+          </p>
+        )}
         <AppointmentConfirmationBanner payload={confirmed} onReset={() => { setForm(INITIAL); setPolicyAcceptance(null); setConfirmed(null); }} />
       </div>
     );
@@ -435,6 +441,12 @@ const AppointmentsPage: React.FC = () => {
 
   return (
     <div className="max-w-3xl mx-auto" style={{ animation: "fadeInUp 0.4s ease both" }}>
+      {USE_MOCK_DATA && (
+        <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+          Demo simulation: use synthetic patient details only. Availability and policies are sample data;
+          no real appointment, payment, email, or calendar event will be created.
+        </p>
+      )}
       {/* Page header with Local Clock */}
       <div className="mb-5 flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-stone-200/80 pb-4">
         <div>
@@ -442,7 +454,7 @@ const AppointmentsPage: React.FC = () => {
             <span>📅</span> Book a Consultation
           </h1>
           <p className="text-stone-500 text-xs sm:text-sm mt-0.5">
-            Select a verified appointment slot with {tenant.name} ({tenant.contact.address.city}).
+            Select a {USE_MOCK_DATA ? "sample" : "verified"} appointment slot with {tenant.name} ({tenant.contact.address.city}).
           </p>
         </div>
 
@@ -569,7 +581,8 @@ const AppointmentsPage: React.FC = () => {
           <div>
             <p className="text-stone-800 font-semibold text-sm">📅 Add to my Google Calendar</p>
             <p className="text-stone-400 text-xs mt-0.5">
-              A native Calendar invite will be sent to your email — no extra login needed.
+              {USE_MOCK_DATA ? "Demo preference only — no calendar invite or email will be sent." :
+                "A native Calendar invite will be sent to your email — no extra login needed."}
             </p>
           </div>
         </label>

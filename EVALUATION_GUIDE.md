@@ -2,7 +2,10 @@
 
 This runbook is designed for running and demonstrating the application on a client or evaluator laptop immediately after pulling from Git.
 
-The repository initializes with a **neutral vanilla layout template** by default. From there, you can either **instantly load the Agastya clinic configuration** or use the **Super Admin GUI** to enter and live-sync custom clinic details without editing code or restarting servers.
+> [!WARNING]
+> This is a synthetic-data evaluation only. The repository is not production-ready; do not enter real patient information, credentials, or payment details. Demo UI behavior is not proof of working provider integrations, durable persistence, or clinical authorization.
+
+The UI supports tenant-themed demos. The connected-mode tenant/account setup is not automatic: an enrolled hospital and doctor profile do not create a staff login. Follow the [Run & Test Guide](doc/RUN_AND_TEST_GUIDE.md) for the current isolated-demo prerequisites and limitations.
 
 ---
 
@@ -16,9 +19,9 @@ cd Homo_project
 
 ### 2. Start the Application
 
-Choose **Option A** (Docker) or **Option B** (Local Dev):
+Choose Docker or local development. Neither option is a production deployment recipe:
 
-#### Option A: One-Command Docker Compose (Recommended)
+#### Option A: Docker Compose
 ```bash
 docker compose -f infra/docker-compose.yml up --build -d
 ```
@@ -26,7 +29,7 @@ docker compose -f infra/docker-compose.yml up --build -d
 
 #### Option B: Local Development Mode
 
-**Terminal 1 — Backend (Python 3.12+):**
+**Terminal 1 — Backend (use the Python version supported by `backend/requirements.txt`):**
 ```bash
 cd backend
 python3 -m venv venv && source venv/bin/activate
@@ -48,77 +51,26 @@ The application is now live at **`http://localhost:5173`**.
 
 ## 🏥 Evaluating Clinic Customization: 2 Ways
 
-### Method 1: Instant Agastya Profile (One-Click URL Parameter)
+### Method 1: Synthetic tenant preview
 
-To view the platform fully branded for **Agastya Classical Homeopathy Clinic**, simply open:
+With the frontend configured for mock mode, select a built-in synthetic tenant using the tenant selector supported by the current build. Do not assume a URL query parameter or hostname provisions a connected tenant.
 
-👉 **[http://localhost:5173/?tenant=agastya](http://localhost:5173/?tenant=agastya)**
+Use the neutral landing page or mock preview controls. The exact available tenant options are defined in `frontend/src/core/config/tenants/`.
 
-What automatically loads:
-- **Branding**: Agastya emerald & forest green theme (`#1b4332`).
-- **Attending Physician**: Dr. Bramarambha K, MD (Homeopathic Materia Medica), SCPH.
-- **AI Chatbot**: Automatically branded as **AgastyaBot** with tailored homeopathy FAQs.
-- **Clinic Address**: Malleshwaram, Bengaluru with operational hours & consultation slots.
-- **Dispensary Logistics**: Central Pharmacy Malleshwaram courier routing.
+The synthetic preview may display the configured brand, sample clinic profile, and mock workflow data. Treat chatbot responses, availability, inventory, and delivery status as fixture/demo output unless a separate end-to-end integration has been verified.
 
-*To compare against the neutral vanilla template, open [http://localhost:5173/](http://localhost:5173/).*  
-*To compare against Apollo Tele-Care, open [http://localhost:5173/?tenant=apollo](http://localhost:5173/?tenant=apollo).*
+Open [http://localhost:5173/](http://localhost:5173/) and use only tenant selection controls exposed by the current build. Do not assume a query parameter or hostname provisions or authorizes a connected tenant.
 
 ---
 
-### Method 2: Non-Coder Super Admin GUI (Live Sync Customization)
+### Method 2: Tenant customization UI (synthetic or explicitly provisioned test environment)
 
-If a non-technical user or client administrator wants to enter clinic details through the UI and click "Save", follow these steps:
+Customization is not proof of production tenant provisioning. Use only a disposable synthetic environment with an account that has the required server-side permission.
 
-#### Step 1: Log in to the Admin Dashboard
-1. Open **`http://localhost:5173/admin`** in your browser.
-2. Sign in with the administrative credentials:
-   - **Email**: `admin@example.com` *(or `doctor@agastyahomoeo.com`)*
-   - **Password**: `admin123`
-
-#### Step 2: Open the "Customization" Tab
-Click on the **🎛️ Customization** tab on the navigation bar.
-
-#### Step 3: Choose Your Customization Flow
-
-##### Option A: Pre-fill All Agastya Details Instantly
-At the top of the Customization screen, locate the **Active Hospital** dropdown:
-- Select **`Agastya Classical Homeopathy Clinic (agastya)`**.
-- All form inputs (hospital name, doctor bio, qualifications, contact numbers, branding colors, and feature flags) will immediately populate with Agastya's data.
-
-##### Option B: Enter Any Custom Clinic Details Manually
-Type directly into the intuitive form fields:
-1. **Clinic Identity**:
-   - Hospital Name: `Agastya Classical Homeopathy Clinic`
-   - Short Name: `Agastya Clinic`
-   - Tagline: `Gentle Healing, Lasting Wellness`
-   - Contact Phone: `+91 98450 12345`
-   - Support Email: `admin@agastyahomoeo.com`
-   - Address: `Malleshwaram, Bengaluru, Karnataka – 560003`
-2. **Attending Doctor Profile**:
-   - Name: `Dr. Bramarambha K.`
-   - Title: `Dr. Bramarambha K, MD (Homeopathic Materia Medica), SCPH`
-   - Qualifications: `Homoeopathic Physician | MD in Materia Medica | SCPH-Certified`
-   - Experience: `6 Years`
-   - Specialties: `Classical Homeopathy, Chronic Pathology, Paediatric Immunity`
-3. **Custom Branding**:
-   - Primary Brand Color: `#1b4332`
-   - Accent Color: `#40916c`
-   - Neutral Background: `#fafaf9`
-4. **Feature Toggles (Customer View & Portal Access)**:
-   - Toggle **E-Commerce / Remedy Dispensary** ON or OFF
-   - Toggle **AI Assistant Bot** ON or OFF
-   - Toggle **Online Payments & Checkout** ON or OFF
-   - Toggle **Telemedicine / Remote Video** ON or OFF
-   - Toggle **Display Doctor Details** ON or OFF
-
-#### Step 4: Click "Save & Apply Live"
-Click the green **Save & Apply Live** button on the section you modified.
-*(When saving customer-view security filters, confirm with the default administrative passcode: **`8899`**)*.
-
-#### Step 5: Immediate Verification
-Open a new browser tab to **`http://localhost:5173/`**:
-- The homepage title, header, doctor profile, branding colors, and chatbot reflect the saved changes immediately in **live sync** — no code changes, no compilation, and no server restart required.
+1. Sign in using an account provisioned in the isolated test environment; there are no supported default credentials or universal passcodes.
+2. Open the tenant customization view and change only synthetic tenant data.
+3. Verify the response and reload the page to confirm what persisted.
+4. Treat UI visibility changes as presentation only. The backend must enforce permissions and feature availability; this is not consistently certified.
 
 ---
 
@@ -132,59 +84,51 @@ Use this structured test path during client walkthroughs:
 - [ ] **Appointment Scheduling (`/appointments`)**: Pick a future date; confirm available time slots show operational hours with IST timezone display.
 - [ ] **Remedy Store (`/order-medicine`)**: Add a remedy to cart, review cart drawer, and view checkout summary.
 
-### 2. Patient Account View (Authenticated)
-- [ ] Click top-right avatar → Sign In.
-- [ ] Log in with patient test account:
-  - **Email**: `john@example.com` *(or `john@agastyahomoeo.com`)*
-  - **Password**: `patient123`
-- [ ] Open **My Summary (`/visit-summary`)**:
-  - Review historical consultation records and diagnosis notes.
-  - Inspect prescribed remedies and dosage instructions.
-  - Review and download official tax receipts/invoices.
+### 2. Patient Account View
+- [ ] Use only a synthetic account explicitly provisioned for the isolated environment.
+- [ ] Treat patient summaries and invoice screens as demo UI unless authenticated backend access and tenant scoping have been verified for that environment.
 
-### 3. Clinic Admin Walkthrough (`/admin`)
-- [ ] **Appointments Queue**: Filter bookings by status (Confirmed, Pending, Completed). Reschedule or mark complete.
-- [ ] **Invoice & UTR Reconciliation**: Open invoice list, click reconcile, and input a 12-digit bank UTR reference.
-- [ ] **Dispensary Stock & Restock**: View remedy inventory stock, batch references, and trigger a PO batch.
-- [ ] **Prescription OCR Scanner**: Upload a prescription image and test auto-parsing into structured fields.
-- [ ] **Voice Studio Consultation**: Test real-time audio consultation recording and automatic clinical transcription.
+### 3. Clinic Admin Walkthrough
+- [ ] Exercise appointment, inventory, and invoice UI with disposable synthetic data.
+- [ ] Do not upload clinical media or represent payment, email, WhatsApp, calendar, AI, or courier screens as live integrations. Several of these paths are disabled or unverified.
 
-### 4. Super Admin Multi-Tenant Verification
-- [ ] Open `/admin` → **Customization** tab.
-- [ ] Change the active hospital dropdown from `agastya` to `default` or `apollo`.
-- [ ] Turn OFF the **AI Assistant Bot** feature flag and click Save (`8899`).
-- [ ] Switch to the customer view at `/` — observe that the floating bot widget is disabled immediately.
-- [ ] Turn the feature flag back ON — observe the bot reappears.
+### 4. Tenant Configuration
+- [ ] Use only a test `super_admin` provisioned for the isolated backend.
+- [ ] Verify tenant configuration retrieval, save response, and reload behavior.
+- [ ] Do not infer cross-tenant authorization from a successful theme switch or hidden widget.
 
 ---
 
 ## 🔑 Reference Credentials & Ports
 
-| Role | Email / Username | Password | Access Portal |
-| :--- | :--- | :--- | :--- |
-| **Super Admin** | `superadmin@example.com` | `admin123` | `http://localhost:5173/admin` |
-| **Clinic Admin** | `admin@example.com` *(or `doctor@agastyahomoeo.com`)* | `admin123` | `http://localhost:5173/admin` |
-| **Patient / Customer** | `john@example.com` *(or `john@agastyahomoeo.com`)* | `patient123` | `http://localhost:5173/visit-summary` |
-| **Admin Passcode** | Security confirmation code: **`8899`** | — | Customization Tab |
+| Role | Account source | Access |
+| :--- | :--- | :--- |
+| **Super Admin** | Explicitly provisioned in the isolated test environment | Platform governance UI/API |
+| **Clinic Admin** | Explicitly invited/provisioned in the isolated test environment | Assigned partner admin UI/API |
+| **Patient** | Explicitly invited/provisioned in the isolated test environment | Assigned partner patient UI/API |
+
+No default account password or global admin passcode is supported. Do not add credentials or invitation URLs to source control.
 
 ### Services & URLs
 
 | Service | Port / URL | Purpose |
 | :--- | :--- | :--- |
 | **Frontend UI** | `http://localhost:5173` | React 19 Client Web Application |
-| **Backend API** | `http://localhost:8000` | FastAPI Microservice Engine |
+| **Backend API** | `http://localhost:8000` | FastAPI modular monolith |
 | **Interactive Docs (Swagger)** | `http://localhost:8000/docs` | Live API Sandbox & Endpoint Testing |
-| **Kong API Gateway** | `http://localhost:54321` | Microservice Route & Auth Proxy |
+| **Kong API Gateway** | Configured by Compose | Local database-related proxy paths |
 | **Supabase Studio GUI** | `http://localhost:54323` | Database & Storage Inspection GUI |
 | **PostgreSQL Database** | `localhost:5432` | Relational Storage & Audit Trail |
 
 ---
 
-## 🧪 Pre-Evaluation Health Check
+## 🧪 Pre-Evaluation Checks
 
-Run this single command on the client laptop to ensure 100% of tests pass before evaluation:
+Run the relevant checks in the target environment before evaluation. No single command certifies every feature or guarantees all tests pass:
 
 ```bash
-# Run all 113 backend tests and 41 frontend tests
-npm test && npm run test:frontend
+# Run backend, then frontend tests. The backend suite requires its Python dependencies and valid test configuration.
+npm run test:all
 ```
+
+Latest checked locally on 2026-11-27: frontend tests and build passed; the architecture checker reported one cross-domain import; backend tests were blocked by missing `aiofiles` and an invalid Fernet test key. See [RUN_AND_TEST_GUIDE.md](doc/RUN_AND_TEST_GUIDE.md) before reporting results.

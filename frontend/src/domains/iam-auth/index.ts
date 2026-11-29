@@ -6,6 +6,7 @@ export * from "./model/AuthContext";
 export * from "./hooks/useIdleTimer";
 export * from "./components/AuthPanel";
 export * from "./components/LoginForm";
+export * from "./components/MfaVerificationForm";
 export * from "./components/OtpVerificationView";
 export * from "./components/RegisterForm";
 export * from "./components/UserProfileMenu";

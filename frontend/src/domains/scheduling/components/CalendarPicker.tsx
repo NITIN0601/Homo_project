@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback, useEffect } from "react";
 import { useScheduling } from "@app/store";
 import { useTenant } from "@core/tenancy";
+import { USE_MOCK_DATA } from "../../../core/config";
 import { isDatePastHospitalTime } from "../../../core/timezone";
 import { fetchIndianHolidays, type DynamicHoliday } from "../api/holidayService";
 import { CalendarHeader } from "./CalendarHeader";
@@ -78,6 +79,10 @@ export const CalendarPicker: React.FC<CalendarPickerProps> = ({
   }, [viewYear]);
 
   const handleSyncHolidays = async () => {
+    if (USE_MOCK_DATA) {
+      setSyncFeedbackMsg("Demo calendar uses sample holidays; no external sync is performed.");
+      return;
+    }
     setIsSyncingHolidays(true);
     try {
       const res = await fetch(`/api/calendar/holidays/sync?year=${viewYear}&force=true`, { method: "POST" });

@@ -1,161 +1,59 @@
-# System Wiring & End-to-End Data Flow
+# Feature Wiring and End-to-End Status
 
-This document details the exact communication paths between user interface elements, state reducers, API services, FastAPI routers, and database tables.
+**Reviewed:** 2026-11-27
+**Status:** Source map, not a production-readiness certification. Use synthetic data only. See the [API Testing Guide](API_TESTING_GUIDE.md) for request contracts and known route mismatches.
 
----
+## Request path
 
-## 1. End-to-End Flow Diagrams
-
-### Flow A: Patient Appointment Booking & Google Calendar Sync
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Patient as Patient (Browser)
-    participant UI as AppointmentsPage.tsx (domains/scheduling)
-    participant Ctx as AppContext / schedulingStore
-    participant API as apiServiceFacade / schedulingService
-    participant Route as routes/scheduling.py
-    participant Store as Data Store / PostgreSQL
-    participant GCal as Google Calendar API
-    participant Mail as Resend / Email Service
-
-    Patient->>UI: Selects Date & Time Slot, enters contact info
-    UI->>API: api.appointments.book(payload)
-    API->>Route: POST /api/v1/book-appointment
-    Note over Route: Locks slot atomically; checks DB unique constraint
-    alt Slot is already booked
-        Route-->>API: 409 Conflict ("Time slot already booked")
-        API-->>UI: Displays conflict banner with next available slot
-    else Slot is free
-        Route->>Store: Inserts appointment record (Status: "Confirmed")
-        Route->>GCal: create_google_calendar_event()
-        Route->>Mail: send_appointment_confirmation()
-        Route-->>API: 201 Created (Appointment + Calendar payload)
-        API-->>UI: Success response
-        UI->>Ctx: dispatch({ type: "BOOK_APPOINTMENT", payload })
-        Ctx-->>Patient: Instant UI update with appointment card & confirmation
-    end
+```text
+React page/component
+  -> frontend/src/app/api/apiServiceFacade.ts
+  -> owning frontend/src/domains/<domain>/api/*Service.ts
+  -> shared HTTP client or a legacy/direct transport
+  -> FastAPI app in backend/main.py
+  -> backend/routes/<domain>.py
+  -> service / JSON store / Supabase connector / external provider
 ```
 
----
+The facade and backend route composition are real extension points. Not all callers use them consistently: legacy polling, mobile clinical calls, and some upload/provider paths bypass shared transport. Do not infer a working end-to-end flow from a component, feature flag, route in OpenAPI, or successful mock response.
 
-### Flow B: Doctor Consultation, Audio Watermarking & AI Scribe Parsing
+## Flow status matrix
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Doctor as Doctor (Admin)
-    participant Modal as AdminVoiceStudioModal.tsx (domains/clinical-ehr)
-    participant Audio as services/audio_manager.py
-    participant LLM as services/llm_scribe.py (Gemini / Claude / Ollama)
-    participant Scribe as routes/clinical_records.py
-    participant DB as PostgreSQL (patient_records)
+| Feature | Frontend entry / service | Backend contract | Current status and evidence boundary |
+|---|---|---|---|
+| Sign-in, registration, MFA, invite acceptance | `domains/iam-auth`; `authService`, `tenantTeamService` | `/api/v1/auth/*`, `/api/v1/team/*` | UI and handlers exist. Isolated demo account flows were previously exercised; this audit did not rerun them. Production bootstrap, existing-account linking, and some onboarding paths are incomplete. |
+| Assigned tenant and customization | `app/AssignedPartnerGate.tsx`; `tenant-governance/api/hospitalService.ts` | `/hospitals`, `/hospitals/{id}`, `/hospitals/{id}/features`, `/super-admin/*` | Tenant config lookup and UI exist. Account assignment is single-tenant; do not treat a theme or feature switch as authorization or proof of cross-tenant isolation. |
+| Booking and availability | `domains/scheduling/api/schedulingService.ts`; `AppointmentsPage.tsx` | `/scheduling/availability`, `/book-appointment`, `/appointments*` | Synthetic/API paths and focused tests exist. Local JSON persistence is used in demo paths; PostgreSQL transactions, distributed concurrency, and external calendar sync were not verified. |
+| Calendar blocks and holidays | `domains/scheduling`; `AppContext.tsx` lifecycle | `/blocked-dates*`, `/calendar/holidays`, `/calendar/check-date` | Staff calendar operations are implemented in the isolated backend. PostgreSQL durability and external leave synchronization are not established. |
+| Clinical records and visit summaries | `domains/clinical-ehr/api/clinicalService.ts` | `/patient-records`, `/visit-summaries`, `/patients/{id}/visits` | UI/routes exist, but real-data access is gated pending verified patient and tenant assignment; production clinical persistence is not complete. |
+| AI parsing and JEV | `clinicalService` and Voice Studio UI | `/ai/parse-homeopathy`, `/ai/jev-classify`, `/ai/jev-repertorize` | Parsing is explicitly marked simulated in mock mode; real clinical AI/classification returns `503` until consent/provider/clinical validation is configured. Not clinical decision support. |
+| Audio, recordings, prescription upload | Clinical media/Voice Studio components and upload helpers | Recording and `/patients/{id}/upload-prescription`; hash check `/upload/check-file-hash` | Production media operations are restricted. The API guide identifies a generic frontend `/clinical-storage/upload` target as unregistered and an image-hash caller/route mismatch. Do not upload real media. |
+| Invoices and payment | `domains/billing-finance/api/billingService.ts` | `/consultation-invoices*`, `/validate-payment` | Billing writes/reads return `503` outside mock mode pending durable tenant-scoped storage. Payment validation checks input shape only; it is not payment processing. The documented patient payment update contract/permission mismatch remains. |
+| Inventory, orders, dispatch | `domains/dispensary-pharmacy/api/dispensaryService.ts` | `/inventory*`, `/orders*`, `/logistics/track/*` | UI and API handlers exist; demo/local data paths are not proof of durable fulfillment or live courier integration. |
+| Email and WhatsApp | `domains/patient-engagement/api/communicationService.ts` | `/email/send`, `/whatsapp/*` | Service and route integrations exist with demo/provider paths. Real recipient delivery was not tested in this audit. |
+| Feedback | Patient engagement feedback service/UI | `/feedback*` | Authenticated tenant-scoped routes and tests exist. Production persistence and full browser-to-database flow were not exercised here. |
+| Google Reviews | `GoogleReviewsPage`, `googleReviewsService` | `/hospitals/{id}/google-reviews` | Provider-backed route exists and is opt-in per tenant. Requires Places configuration; provider call was not exercised in this audit. |
+| Social links and Instagram | Patient engagement/configuration UI | `/social/{hospital_id}*` | Backend route family exists. Document and test before claiming the provider is connected end-to-end. |
+| Telemetry | Frontend telemetry client | `/telemetry/report` | Diagnostic ingestion route exists. It is not a clinical audit ledger or proof that all PHI is removed. |
 
-    Doctor->>Modal: Records Audio Case Taking (or uploads audio/dictation)
-    Modal->>Audio: Streams WAV chunk with HMAC SHA-256 watermark
-    Audio-->>Modal: Audio stored & watermarked
-    Modal->>Scribe: POST /api/v1/ai/parse-homeopathy
-    Scribe->>LLM: Parses clinical text into Classical Homeopathy JSON
-    Note over LLM: Extracts Chief Complaints, Modalities, Generals, Miasm
-    LLM-->>Scribe: Validated HomeopathicCaseRecord
-    Scribe->>DB: Saves clinical case record
-    Scribe-->>Modal: Formatted structured consultation draft
-    Doctor->>Modal: Reviews, adjusts remedy potency & dosage, clicks "Approve"
-    Modal->>Scribe: POST /api/v1/visit-summaries
-    Scribe-->>Modal: Clinical summary persisted
-```
+## Backend route registration
 
----
+`backend/main.py` mounts system, auth, team, scheduling, clinical, dispensary, billing, communications, hospital, feedback, Google Reviews, and telemetry routers beneath `/api/v1`. Confirm registration and the router's actual behavior before adding a corresponding frontend call.
 
-### Flow C: Super Admin Hospital Provisioning & Doctor Onboarding
+## Adding a feature without creating an orphan path
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Super as Super Admin
-    actor Admin as Clinic Director (Admin)
-    participant UI as SuperAdminDashboard.tsx (domains/tenant-governance)
-    participant API as apiServiceFacade / hospitalService
-    participant HospRoute as routes/hospital.py
-    participant AuthRoute as routes/auth.py
-    participant Datastore as Dynamic Datastores (backend/data/)
+1. Define the user action and owning domain; add the UI under that domain.
+2. Define request/response types and a domain API method. Use shared authenticated transport where applicable.
+3. Implement a backend schema, route, permission check, and service. Register the router in `backend/main.py` if it is new.
+4. Choose the authoritative persistence adapter. Add a migration and tenant ownership constraints when data is persisted; do not silently fall back to empty/demo data on a failed write.
+5. Add focused tests for success, unauthorized/wrong-tenant access, validation, provider/storage failure, and retry/idempotency as relevant.
+6. Update this matrix and the [API Testing Guide](API_TESTING_GUIDE.md); add migration/setup steps to [db/README.md](../db/README.md) when needed.
+7. Run the frontend build/tests/architecture checker and backend tests. Add a live integration test only against an isolated synthetic environment.
 
-    Super->>UI: Enters new clinic details (Name, Domain, Address, Logo)
-    UI->>API: api.hospitals.createHospital(payload)
-    API->>HospRoute: POST /api/v1/hospitals
-    Note over HospRoute: Validates caller has super_admin role; checks MAX_ADMINS limit
-    HospRoute->>Datastore: Appends hospital to hospitals.json / database
-    HospRoute-->>UI: 201 Created (New Hospital Tenant)
+## Known missing or mismatched connections
 
-    Admin->>UI: Provisions Doctor under Clinic
-    UI->>API: api.hospitals.createDoctor(payload)
-    API->>HospRoute: POST /api/v1/doctors
-    Note over HospRoute: Validates caller has admin/super_admin role
-    HospRoute->>Datastore: Appends doctor to doctors.json
-    HospRoute-->>UI: 201 Created (Doctor Profile)
+The current [API Testing Guide](API_TESTING_GUIDE.md#6-wiring-audit-findings) lists these concrete findings: event-stream target returns `404`; remote audit-trail target is absent; tenant config path is double-prefixed and unregistered; generic clinical storage upload is absent; image hash caller path does not match the backend route; raw polling/mobile calls bypass common auth/tenant headers; and billing submission has contract/permission mismatches. Treat these as open wiring issues, not documentation-only caveats.
 
-    Admin->>UI: Sends Customer / Doctor Invite
-    UI->>API: api.auth.invite(payload)
-    API->>AuthRoute: POST /api/v1/auth/invite
-    AuthRoute->>Datastore: Persists invite token to user_invites.json
-    AuthRoute-->>UI: 200 OK (Invite Link: /join?token=...)
-```
+## Verification snapshot
 
----
-
-### Flow D: Customer Invite Acceptance & Tenant Scoped Self-Registration
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User as Invited Customer / Guest
-    participant Browser as Browser (/join?token=...)
-    participant API as apiServiceFacade / authService
-    participant AuthRoute as routes/auth.py
-    participant DB as clinic_accounts.json / Database
-
-    User->>Browser: Opens Invite Link
-    Browser->>API: api.auth.acceptInvite(token, password)
-    API->>AuthRoute: POST /api/v1/auth/accept-invite
-    Note over AuthRoute: Verifies token validity & expiration; validates hospital quota (max 1000)
-    AuthRoute->>DB: Registers user account strictly scoped to hospital_id
-    AuthRoute-->>Browser: 200 OK (JWT Access Token + Profile)
-    Browser-->>User: Auto-logs in to the assigned Clinic Tenant Dashboard
-```
-
----
-
-## 2. API Routing & Architecture Directory Map
-
-| User Action / UI Component | Frontend Client (`@app/api/apiServiceFacade` & Domains) | FastAPI Endpoint | Backend Router & Service | Persistence Target |
-| :--- | :--- | :--- | :--- | :--- |
-| **Login with Password + TOTP** | `api.auth.login()` / `api.auth.verifyMfa()` | `POST /api/v1/auth/login`, `POST /api/v1/auth/mfa/verify` | `routes/auth.py` (`services.team_service`) | PostgreSQL `clinic_users` and `tenant_memberships`; MFA secret encrypted at rest |
-| **Register Customer (Scoped)**| `api.auth.register()` | `POST /api/v1/auth/register` | `routes/auth.py` (`services.auth_service`) | `clinic_accounts.json` (max 1000/clinic) |
-| **Send Partner Staff Invite** | `api.auth.invite()` | `POST /api/v1/auth/invite` | `routes/auth.py` (`services.team_service`) | PostgreSQL `tenant_invitations`; raw token delivered by email only |
-| **Accept Staff Invite + TOTP Setup** | `api.auth.acceptInvite()` / `api.auth.verifyMfa()` | `POST /api/v1/auth/accept-invite`, `POST /api/v1/auth/mfa/verify` | `routes/auth.py` (`services.team_service`) | PostgreSQL `clinic_users`, `tenant_memberships`, encrypted TOTP secret |
-| **List/Create Tenant Roles** | `api.team.roles()` / `api.team.createRole()` | `GET/POST /api/v1/team/roles` | `routes/team.py` (`services.team_service`) | PostgreSQL `tenant_roles` |
-| **List Tenant Members/Invites** | `api.team.members()` / `api.team.invitations()` | `GET /api/v1/team/members`, `/api/v1/team/invitations` | `routes/team.py` (`services.team_service`) | PostgreSQL `tenant_memberships`, `tenant_invitations` |
-| **Resend Partner Invite** | `api.team.resendInvitation()` | `POST /api/v1/team/invitations/{id}/resend` | `routes/team.py` (`services.team_service`) | Rotates email link and revokes previous invitation |
-| **Verify OTP** | `api.auth.verifyOtp()` | `POST /api/v1/auth/verify-otp` | `routes/auth.py` (`services.auth_service`) | In-memory OTP buffer |
-| **Refresh Access Token** | `api.auth.refresh()` | `POST /api/v1/auth/refresh` | `routes/auth.py` (`core.security`) | `revoked_tokens.json` (Rotates JTI) |
-| **Logout & Revoke Token** | `api.auth.logout()` | `POST /api/v1/auth/logout` | `routes/auth.py` (`core.security`) | `revoked_tokens.json` (Revokes JTI) |
-| **Google Sign-In** | `api.auth.google()` | `POST /api/v1/auth/google` | `routes/auth.py` (`services.auth_service`) | Scoped local JWT session |
-| **Provision Hospital (Super Admin)** | `api.hospitals.createHospital()` | `POST /api/v1/hospitals` | `routes/hospital.py` (`services.hospital_service`) | `backend/data/hospitals.json` |
-| **Provision Doctor (Admin)** | `api.hospitals.createDoctor()` | `POST /api/v1/doctors` | `routes/hospital.py` (`services.doctor_service`) | `backend/data/doctors.json` |
-| **Toggle Mock/Real Mode** | `api.platform.toggleDevMode()` | `POST /api/v1/platform/toggle-dev-mode` | `routes/hospital.py` (`services.data_store`) | Runtime environment & mock sync |
-| **Book Appointment** | `api.appointments.book()` | `POST /api/v1/book-appointment` | `routes/scheduling.py` | `appointments` table / sync store |
-| **List Appointments** | `api.appointments.list()` | `GET /api/v1/appointments` | `routes/scheduling.py` | `appointments` table / sync store |
-| **Public Holidays** | `api.calendar.getHolidays()` | `GET /api/v1/calendar/holidays` | `routes/scheduling.py` (`services.calendar_service`) | Google Calendar / Cache |
-| **Doctor Blocked Days** | `api.calendar.getBlockedDates()` | `GET /api/v1/blocked-dates` | `routes/scheduling.py` | `doctor_blocked_dates` |
-| **AI Scribe Case Parsing** | `api.ai.parseHomeopathy()` | `POST /api/v1/ai/parse-homeopathy` | `routes/clinical_records.py` | `patient_records` |
-| **Prescription Photo OCR** | `api.patient.uploadPrescription()` | `POST /api/v1/patients/{id}/upload-prescription` | `routes/clinical_records.py` | `uploaded_file_hashes` |
-| **JEV Probabilistic Repertory** | `api.ai.jevRepertorize()` | `POST /api/v1/ai/jev-repertorize` | `routes/clinical_records.py` (`services.typesafe_jev_service`) | In-memory calibrated engine |
-| **Dispensary Stock** | `api.inventory.list()` | `GET /api/v1/inventory` | `routes/dispensary.py` | `inventory` table |
-| **Restock Medicine** | `api.inventory.restock()` | `POST /api/v1/inventory/{id}/restock` | `routes/dispensary.py` | `inventory` table |
-| **List Invoices** | `api.invoices.listInvoices()` | `GET /api/v1/consultation-invoices` | `routes/billing.py` | `consultation_invoices` |
-| **Submit Invoice Payment** | `api.invoices.updateInvoice()` | `PUT /api/v1/consultation-invoices/{id}` | `routes/billing.py` | `consultation_invoices` |
-| **Create Pharmacy Order** | `api.orders.create()` | `POST /api/v1/orders/create` | `routes/dispensary.py` / `routes/billing.py` | `orders_sync.json` |
-| **WhatsApp Notification** | `api.whatsapp.sendMessage()` | `POST /api/v1/whatsapp/send-message` | `routes/communications.py` (`services.notification_service`) | Meta Cloud API / Mock |
-| **Resend Email Confirmation** | `api.email.send()` | `POST /api/v1/email/send` | `routes/communications.py` (`services.email_service`) | Resend API / Mock |
-
+On 2026-11-27, frontend tests passed (44 files, 233 passed, 3 skipped) and the frontend build/type-check passed. The frontend architecture checker failed on a cross-domain deep import in `tenant-governance/pages/JoinHospitalPage.tsx`. Backend tests did not pass in the available environment (missing `aiofiles`; invalid Fernet test key). No live API, external provider, production database, clinical write, or payment flow was run in this audit.
