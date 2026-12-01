@@ -24,6 +24,7 @@ import { getUserTimezone } from "../../core/timezone";
 import { parseRouteFromLocation } from "../router/routeParser";
 
 export const getInitialAuthUser = (): AuthUser => {
+  if (!USE_MOCK_DATA) return null;
   if (typeof sessionStorage !== "undefined" && sessionStorage.getItem(STORAGE_KEYS.EXPLICIT_LOGOUT) === "true") {
     return null;
   }
@@ -52,7 +53,7 @@ export const getInitialPage = (user: AuthUser): Page => {
       if (user?.role === "super_admin") {
         return "super-admin-dashboard";
       }
-      if (user?.role === "admin") {
+      if (user?.role === "admin" || user?.role === "staff") {
         return "admin-dashboard";
       }
       return "home";
@@ -65,7 +66,7 @@ export const getInitialPage = (user: AuthUser): Page => {
     if (user?.role === "super_admin") {
       return "super-admin-dashboard";
     }
-    if (user?.role === "admin") {
+    if (user?.role === "admin" || user?.role === "staff") {
       return "admin-dashboard";
     }
   }
@@ -81,7 +82,8 @@ export const getInitialAdminTab = (): AdminTab => {
 };
 
 export function getInitialBlockedDates(): BlockedCalendarDate[] {
-  if (typeof window === "undefined") return USE_MOCK_DATA ? DEFAULT_BLOCKED_DATES : [];
+  if (!USE_MOCK_DATA) return [];
+  if (typeof window === "undefined") return DEFAULT_BLOCKED_DATES;
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.BLOCKED_DATES);
     if (raw) {
@@ -98,16 +100,21 @@ export function getInitialBlockedDates(): BlockedCalendarDate[] {
       }
     }
   } catch {}
-  return USE_MOCK_DATA ? DEFAULT_BLOCKED_DATES : [];
+  return DEFAULT_BLOCKED_DATES;
+}
+
+function getInitialStoredArray<T>(storageKey: string, defaultData: T[]): T[] {
+  if (!USE_MOCK_DATA) return [];
+  if (typeof window === "undefined") return defaultData;
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return defaultData;
 }
 
 export function getInitialAppointments(): BookedAppointment[] {
-  if (typeof window === "undefined") return USE_MOCK_DATA ? DEFAULT_APPOINTMENTS : [];
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.APPOINTMENTS);
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return USE_MOCK_DATA ? DEFAULT_APPOINTMENTS : [];
+  return getInitialStoredArray(STORAGE_KEYS.APPOINTMENTS, DEFAULT_APPOINTMENTS);
 }
 
 export function getInitialUserTimezone(): string {
@@ -121,25 +128,20 @@ export function getInitialUserTimezone(): string {
 }
 
 export function getInitialConsultationInvoices(): ConsultationInvoice[] {
-  if (typeof window === "undefined") return USE_MOCK_DATA ? DEFAULT_CONSULTATION_INVOICES : [];
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.CONSULTATION_INVOICES);
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return USE_MOCK_DATA ? DEFAULT_CONSULTATION_INVOICES : [];
+  return getInitialStoredArray(STORAGE_KEYS.CONSULTATION_INVOICES, DEFAULT_CONSULTATION_INVOICES);
 }
 
 export function getInitialVisitSummaries(): Record<string, PatientMedicalFile> {
-  const fallback = USE_MOCK_DATA ? DEMO_VISIT_SUMMARIES : {};
-  if (typeof window === "undefined") return fallback;
+  if (!USE_MOCK_DATA) return {};
+  if (typeof window === "undefined") return DEMO_VISIT_SUMMARIES;
   try {
     const raw = localStorage.getItem("ehr_visit_summaries") || localStorage.getItem("agastya_visit_summaries");
     if (raw) {
       const parsed = JSON.parse(raw);
-      return { ...fallback, ...parsed };
+      return { ...DEMO_VISIT_SUMMARIES, ...parsed };
     }
   } catch {}
-  return fallback;
+  return DEMO_VISIT_SUMMARIES;
 }
 
 const initialAuthUser = getInitialAuthUser();

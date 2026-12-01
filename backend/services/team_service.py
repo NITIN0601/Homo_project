@@ -6,6 +6,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from core.config import settings
 from core.security import create_access_token, hash_password, verify_password
 from core.totp import (
@@ -33,6 +34,7 @@ SUPPORTED_PERMISSIONS = {
     "appointments.manage",
     "billing.read",
     "billing.manage",
+    "billing.currency.override",
     "inventory.read",
     "inventory.manage",
     "orders.read",
@@ -122,17 +124,21 @@ async def _request(
     headers = get_headers()
     if prefer:
         headers["Prefer"] = prefer
-    response = await client.request(
-        method,
-        f"{get_rest_url()}/{path}",
-        params=params,
-        json=payload,
-        headers=headers,
-        timeout=8.0,
-    )
+    try:
+        response = await client.request(
+            method,
+            f"{get_rest_url()}/{path}",
+            params=params,
+            json=payload,
+            headers=headers,
+            timeout=8.0,
+        )
+    except httpx.RequestError as exc:
+        raise TeamServiceError("Tenant team storage is unavailable.") from exc
     if not response.is_success:
         try:
-            detail = response.json().get("message") or response.json().get("details")
+            error_body = response.json()
+            detail = (error_body.get("message") or error_body.get("details")) if isinstance(error_body, dict) else None
         except ValueError:
             detail = response.text[:300]
         raise TeamServiceError(
@@ -145,6 +151,52 @@ async def _request(
         return response.json()
     except ValueError as exc:
         raise TeamServiceError("Tenant team storage returned an invalid response.") from exc
+
+
+def _revocation_hash(claims: dict[str, Any], revocation_type: str) -> str:
+    value = claims.get("jti") if revocation_type == "token" else claims.get("sid", claims.get("jti"))
+    if not isinstance(value, str) or not value:
+        raise ValueError("Invalid session identifier.")
+    return hashlib.sha256(f"{revocation_type}:{value}".encode()).hexdigest()
+
+
+async def is_session_token_revoked(claims: dict[str, Any]) -> bool:
+    hashes = [_revocation_hash(claims, kind) for kind in ("token", "session")]
+    rows = await _request(
+        "GET",
+        "auth_token_revocations",
+        params={"token_hash": f"in.({','.join(hashes)})", "select": "token_hash"},
+    )
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and row.get("token_hash") in hashes for row in rows
+    ):
+        raise TeamServiceError("Authentication storage returned invalid revocations.")
+    return bool(rows)
+
+
+async def revoke_session_token(claims: dict[str, Any], revocation_type: str) -> bool:
+    if revocation_type not in ("token", "session"):
+        raise ValueError("Invalid revocation type.")
+    token_hash = _revocation_hash(claims, revocation_type)
+    expires_at = claims.get("exp")
+    if revocation_type == "token" and (isinstance(expires_at, bool) or not isinstance(expires_at, int)):
+        raise ValueError("Invalid token expiration.")
+    rows = await _request(
+        "POST",
+        "auth_token_revocations",
+        params={"on_conflict": "token_hash"},
+        payload={
+            "token_hash": token_hash,
+            "revocation_type": revocation_type,
+            "expires_at": expires_at if revocation_type == "token" else None,
+        },
+        prefer="resolution=ignore-duplicates,return=representation",
+    )
+    if not isinstance(rows, list) or len(rows) > 1 or any(
+        not isinstance(row, dict) or row.get("token_hash") != token_hash for row in rows
+    ):
+        raise TeamServiceError("Authentication storage returned an invalid revocation result.")
+    return bool(rows)
 
 
 async def ensure_tenant_persisted(hospital_id: str) -> dict[str, Any]:
@@ -358,6 +410,7 @@ def create_invited_user_session(
     name = str(claim["name"])
     profile = {
         "id": claim["user_id"],
+        "sub": claim["user_id"],
         "name": name,
         "initials": "".join(part[0] for part in name.split()[:2]).upper(),
         "email": claim["email"],
@@ -478,6 +531,9 @@ async def _build_identity(account: dict[str, Any], hospital_id: str | None) -> d
             "role": "super_admin",
         }
 
+    if account.get("role") == "patient":
+        raise ValueError("Patient sign-in is unavailable until patient partner membership is configured.")
+
     memberships = await _request(
         "GET",
         "tenant_memberships",
@@ -487,6 +543,8 @@ async def _build_identity(account: dict[str, Any], hospital_id: str | None) -> d
             "select": "hospital_id,role_id,tenant_roles(id,role_key,name,permissions)",
         },
     )
+    if not isinstance(memberships, list) or not all(isinstance(item, dict) for item in memberships):
+        raise TeamServiceError("Authentication storage returned invalid memberships.")
     if hospital_id:
         memberships = [m for m in memberships if m.get("hospital_id") == hospital_id]
     if len(memberships) != 1:
@@ -494,8 +552,16 @@ async def _build_identity(account: dict[str, Any], hospital_id: str | None) -> d
             raise ValueError("No active partner membership was found for this account.")
         raise ValueError("Select a partner tenant before signing in.")
     membership = memberships[0]
-    role = membership.get("tenant_roles") or {}
-    if not role:
+    role = membership.get("tenant_roles")
+    if (
+        not isinstance(role, dict)
+        or not isinstance(role.get("role_key"), str)
+        or not role["role_key"]
+        or not isinstance(role.get("permissions"), list)
+        or not all(isinstance(permission, str) for permission in role["permissions"])
+        or not isinstance(membership.get("role_id"), str)
+        or not isinstance(membership.get("hospital_id"), str)
+    ):
         raise TeamServiceError("The account's assigned tenant role is unavailable.")
     name = str(account["name"])
     return {
@@ -511,6 +577,62 @@ async def _build_identity(account: dict[str, Any], hospital_id: str | None) -> d
         "permissions": role.get("permissions") or [],
         "hospital_id": membership["hospital_id"],
     }
+
+
+async def resolve_session_identity(claims: dict[str, Any]) -> dict[str, Any]:
+    user_id = claims.get("sub")
+    role = claims.get("role")
+    if (
+        not isinstance(user_id, str)
+        or not user_id.strip()
+        or claims.get("id") != user_id
+        or role not in ("admin", "staff", "super_admin")
+    ):
+        raise ValueError("Invalid session identity.")
+    hospital_id = claims.get("hospital_id")
+    if role != "super_admin" and (not isinstance(hospital_id, str) or not hospital_id.strip()):
+        raise ValueError("Invalid session partner.")
+
+    accounts = await _request(
+        "GET",
+        "clinic_users",
+        params={
+            "id": f"eq.{user_id}",
+            "select": "id,email,name,phone,role,is_active,email_verified_at,mfa_enabled",
+            "limit": "1",
+        },
+    )
+    if not isinstance(accounts, list):
+        raise TeamServiceError("Authentication storage returned an invalid account response.")
+    if not accounts:
+        raise ValueError("Account is unavailable.")
+    account = accounts[0]
+    if (
+        not isinstance(account, dict)
+        or account.get("id") != user_id
+        or account.get("is_active") is not True
+        or not account.get("email_verified_at")
+        or account.get("mfa_enabled") is not True
+        or not isinstance(account.get("name"), str)
+        or not isinstance(account.get("email"), str)
+    ):
+        raise ValueError("Account is unavailable.")
+    if role == "super_admin" and account.get("role") != "super_admin":
+        raise ValueError("Account role has changed.")
+    if role != "super_admin" and account.get("role") not in ("admin", "staff"):
+        raise ValueError("Account role has changed.")
+
+    identity = await _build_identity(account, hospital_id if role != "super_admin" else None)
+    if identity.get("role") != role or (
+        role != "super_admin"
+        and (
+            identity.get("hospital_id") != hospital_id
+            or identity.get("tenant_role_id") != claims.get("tenant_role_id")
+            or identity.get("tenant_role") != claims.get("tenant_role")
+        )
+    ):
+        raise ValueError("Account membership has changed.")
+    return {**claims, **identity, "mfa_enabled": True}
 
 
 async def verify_mfa_challenge(
@@ -548,5 +670,6 @@ async def verify_mfa_challenge(
 
     identity = await _build_identity(account, challenge.get("hospital_id"))
     identity["mfa_enabled"] = True
+    identity["sid"] = challenge.get("sid", challenge["jti"])
     token = create_access_token(identity, expires_minutes=30)
     return identity, token

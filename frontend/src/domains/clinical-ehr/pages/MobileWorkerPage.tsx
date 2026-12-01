@@ -1,19 +1,27 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigation } from "@app/store";
 import { useTenant } from "@core/tenancy";
-import { BACKEND, USE_MOCK_DATA, HOSPITAL } from "../../../core/config";
+import { USE_MOCK_DATA, HOSPITAL } from "../../../core/config";
+import { apiFetch } from "../../../core/api/client/httpClient";
 import { formatDateISO, splitFullName, combineFullName } from "../../../shared/utils/format";
 import {
   processSecureImageUpload,
-  getCooldownStatus,
   computeImageCryptoHash,
+  getCooldownStatus,
 } from "../api/imageUploadPipeline";
+import { useBlobPreview } from "../../../shared/hooks/useBlobPreview";
 import CaseRecordCard from "../components/CaseRecordCard";
 import ProviderSelector from "../components/ProviderSelector";
+import { CooldownStatus } from "../components/CooldownStatus";
 import { validateClinicalFile } from "../../../shared/utils/fileValidation";
 import { auditService } from "../../../core/observability";
 
 export const MobileWorkerPage: React.FC = () => {
+  const { tenant } = useTenant();
+  return <MobileWorkerPageContent key={tenant.id} />;
+};
+
+const MobileWorkerPageContent: React.FC = () => {
   const { navigateTo } = useNavigation();
   const { tenant } = useTenant();
 
@@ -21,31 +29,21 @@ export const MobileWorkerPage: React.FC = () => {
 
   // ─── Camera / Anti-Spam Upload State ──────────────────────────────────────
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const { previewUrl, setPreviewFile } = useBlobPreview();
   const [computedHash, setComputedHash] = useState<string | null>(null);
   const [isHashing, setIsHashing] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadToast, setUploadToast] = useState<{ type: "success" | "error"; msg: string } | null>(null);
 
   // 30-Second Debounce Cooldown Timer
-  const [cooldownRemaining, setCooldownRemaining] = useState<number>(0);
+  const [isCoolingDown, setIsCoolingDown] = useState(() => getCooldownStatus().inCooldown);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const hashRequestIdRef = useRef(0);
+  const hashAbortControllerRef = useRef<AbortController | null>(null);
 
-  // Revoke object URL on unmount or when previewUrl changes to prevent memory leaks
-  useEffect(() => {
-    return () => {
-      if (previewUrl && previewUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(previewUrl);
-      }
-    };
-  }, [previewUrl]);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const status = getCooldownStatus();
-      setCooldownRemaining(status.remainingSeconds);
-    }, 1000);
-    return () => clearInterval(timer);
+  useEffect(() => () => {
+    hashRequestIdRef.current += 1;
+    hashAbortControllerRef.current?.abort();
   }, []);
 
   // Handle Image Selection / Camera Snapshot
@@ -54,9 +52,17 @@ export const MobileWorkerPage: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    hashAbortControllerRef.current?.abort();
+    const requestId = ++hashRequestIdRef.current;
+    setComputedHash(null);
+
     // Validate MIME type and file size
     const validation = validateClinicalFile(file);
     if (!validation.valid) {
+      setSelectedFile(null);
+      setPreviewFile(null);
+      setIsHashing(false);
+      hashAbortControllerRef.current = null;
       setUploadToast({
         type: "error",
         msg: validation.error || "File rejected: invalid format or size exceeds 25MB.",
@@ -65,29 +71,33 @@ export const MobileWorkerPage: React.FC = () => {
       return;
     }
 
-    // Revoke previous blob URL if exists
-    if (previewUrl && previewUrl.startsWith("blob:")) {
-      URL.revokeObjectURL(previewUrl);
-    }
-
     setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
+    setPreviewFile(file);
 
-    // Compute rapid SHA-256 hash immediately for transparency
+    const abortController = new AbortController();
+    hashAbortControllerRef.current = abortController;
     setIsHashing(true);
     try {
-      const hash = await computeImageCryptoHash(file);
-      setComputedHash(hash);
-    } catch {
-      setComputedHash(null);
+      const hash = await computeImageCryptoHash(file, abortController.signal);
+      if (requestId === hashRequestIdRef.current) setComputedHash(hash);
+    } catch (err) {
+      if (requestId === hashRequestIdRef.current && !(err instanceof DOMException && err.name === "AbortError")) {
+        setUploadToast({
+          type: "error",
+          msg: err instanceof Error ? err.message : "Unable to compute the file hash.",
+        });
+      }
     } finally {
-      setIsHashing(false);
+      if (requestId === hashRequestIdRef.current) {
+        setIsHashing(false);
+        hashAbortControllerRef.current = null;
+      }
     }
   };
 
-  // Submit Upload through the Anti-Spam Pipeline
+  // Verify the selected file hash through the anti-spam pipeline.
   const handleUploadSubmit = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || !computedHash) return;
     setIsUploading(true);
     setUploadToast(null);
 
@@ -95,11 +105,11 @@ export const MobileWorkerPage: React.FC = () => {
       const result = await processSecureImageUpload(
         selectedFile,
         selectedFile.name,
-        "android_mobile_worker"
+        computedHash
       );
 
       // Audit trail logging
-      auditService.logAction("UPLOADED_PRESCRIPTION", {
+      auditService.logAction("VERIFIED_PRESCRIPTION_HASH", {
         details: {
           fileName: selectedFile.name,
           fileHash: result.fileHash,
@@ -109,20 +119,19 @@ export const MobileWorkerPage: React.FC = () => {
 
       setUploadToast({
         type: "success",
-        msg: `Prescription verified & recorded! (Hash: ${result.fileHash.slice(0, 12)}...)`,
+        msg: `Prescription hash checked (${result.fileHash.slice(0, 12)}...). File contents were not uploaded.`,
       });
 
-      if (previewUrl && previewUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(previewUrl);
-      }
       setSelectedFile(null);
-      setPreviewUrl(null);
+      setPreviewFile(null);
       setComputedHash(null);
+      hashAbortControllerRef.current?.abort();
+      hashAbortControllerRef.current = null;
       if (fileInputRef.current) fileInputRef.current.value = "";
-    } catch (err: any) {
+    } catch (err: unknown) {
       setUploadToast({
         type: "error",
-        msg: err.message || "Upload rejected.",
+        msg: err instanceof Error ? err.message : "Upload rejected.",
       });
     } finally {
       setIsUploading(false);
@@ -152,9 +161,9 @@ export const MobileWorkerPage: React.FC = () => {
     setSaveSuccessMsg(null);
 
     try {
-      const res = await fetch(`${BACKEND.BASE_URL}/ai/parse-homeopathy`, {
+      const data = await apiFetch<{ homeopathic_analysis: unknown }>("/ai/parse-homeopathy", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "X-Tenant-ID": tenant.id, "X-Hospital-ID": tenant.id },
         body: JSON.stringify({
           text: symptomText,
           patient_name: patientNameInput,
@@ -164,15 +173,9 @@ export const MobileWorkerPage: React.FC = () => {
         }),
       });
 
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `AI parsing failed (${res.status})`);
-      }
-
-      const data = await res.json();
       setParsedAnalysis(data.homeopathic_analysis);
-    } catch (err: any) {
-      setAiError(err.message || `Failed to parse symptoms with ${selectedProvider}.`);
+    } catch (err: unknown) {
+      setAiError(err instanceof Error ? err.message : `Failed to parse symptoms with ${selectedProvider}.`);
     } finally {
       setIsParsing(false);
     }
@@ -181,68 +184,73 @@ export const MobileWorkerPage: React.FC = () => {
   const handleSaveToLocalEhr = async () => {
     if (!parsedAnalysis) return;
     setIsParsing(true);
+    setAiError(null);
+    setSaveSuccessMsg(null);
     try {
-      const res = await fetch(`${BACKEND.BASE_URL}/patient-records`, {
+      const data = await apiFetch<{ record_id: string; status: string }>("/patient-records", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "X-Tenant-ID": tenant.id, "X-Hospital-ID": tenant.id },
         body: JSON.stringify({
           patient_name: patientNameInput,
           homeopathic_analysis: parsedAnalysis,
           visiting_date: formatDateISO(),
         }),
       });
-      if (!res.ok) throw new Error("Failed to save to local Supabase database.");
-      const data = await res.json();
-      setSaveSuccessMsg(`Encounter successfully persisted to local Supabase! (Record ID: ${data.record_id?.slice(0, 8)}...)`);
-    } catch (err: any) {
-      setAiError(err.message || "Failed to persist record.");
+      setSaveSuccessMsg(data.status === "simulated"
+        ? `Demo record created (ID: ${data.record_id.slice(0, 8)}...). Not for clinical use.`
+        : `Record saved (ID: ${data.record_id.slice(0, 8)}...).`);
+    } catch (err: unknown) {
+      setAiError(err instanceof Error ? err.message : "Failed to persist record.");
     } finally {
       setIsParsing(false);
     }
   };
 
   // ─── Mobile Patient Records View (RLS Restricted) State ────────────────────
-  const [mobileRecords, setMobileRecords] = useState<any[]>([]);
-  const [isRefreshingRecords, setIsRefreshingRecords] = useState<boolean>(false);
-  const [hasFetchedRecords, setHasFetchedRecords] = useState<boolean>(false);
+  const [recordsState, setRecordsState] = useState<{
+    tenantId: string; records: any[]; loading: boolean; loaded: boolean; error: string | null;
+  }>({ tenantId: tenant.id, records: [], loading: false, loaded: false, error: null });
+  const recordsControllerRef = useRef<AbortController | null>(null);
 
-  const fetchMobileRecords = async () => {
-    setIsRefreshingRecords(true);
+  const fetchMobileRecords = useCallback(async () => {
+    recordsControllerRef.current?.abort();
+    const controller = new AbortController();
+    recordsControllerRef.current = controller;
+    setRecordsState((previous) => ({
+      tenantId: tenant.id,
+      records: previous.tenantId === tenant.id ? previous.records : [],
+      loading: true,
+      loaded: false,
+      error: null,
+    }));
     try {
-      const res = await fetch(`${BACKEND.BASE_URL}/patient-records?view=mobile`);
-      if (res.ok) {
-        const data = await res.json();
-        setMobileRecords(data.records || []);
+      const data = await apiFetch<{ records: any[] }>("/patient-records?view=mobile", {
+        headers: { "X-Tenant-ID": tenant.id, "X-Hospital-ID": tenant.id },
+        signal: controller.signal,
+      });
+      if (!Array.isArray(data.records)) throw new Error("Invalid patient records response.");
+      if (!controller.signal.aborted) {
+        setRecordsState({ tenantId: tenant.id, records: data.records, loading: false, loaded: true, error: null });
       }
-    } catch {
-      // Offline fallback
-    } finally {
-      setIsRefreshingRecords(false);
-      setHasFetchedRecords(true);
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        setRecordsState({
+          tenantId: tenant.id, records: [], loading: false, loaded: true,
+          error: error instanceof Error ? error.message : "Unable to load records.",
+        });
+      }
     }
-  };
+  }, [tenant.id]);
 
   useEffect(() => {
-    if (activeTab === "records" && !hasFetchedRecords) {
-      let active = true;
-      fetch(`${BACKEND.BASE_URL}/patient-records?view=mobile`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (active) {
-            setMobileRecords(data?.records || []);
-            setHasFetchedRecords(true);
-          }
-        })
-        .catch(() => {
-          if (active) setHasFetchedRecords(true);
-        });
-      return () => {
-        active = false;
-      };
-    }
-  }, [activeTab, hasFetchedRecords]);
+    if (activeTab === "records") void fetchMobileRecords();
+    return () => { recordsControllerRef.current?.abort(); };
+  }, [activeTab, fetchMobileRecords, tenant.id]);
 
-  const isLoadingRecords = (activeTab === "records" && !hasFetchedRecords) || isRefreshingRecords;
+  const isLoadingRecords = activeTab === "records" &&
+    (recordsState.tenantId !== tenant.id || recordsState.loading || !recordsState.loaded);
+  const mobileRecords = recordsState.tenantId === tenant.id ? recordsState.records : [];
+  const recordsError = recordsState.tenantId === tenant.id ? recordsState.error : null;
 
   return (
     <div className="max-w-md mx-auto min-h-[85vh] bg-stone-50 pb-16 font-sans">
@@ -312,22 +320,7 @@ export const MobileWorkerPage: React.FC = () => {
       {activeTab === "camera" && (
         <div className="p-3 space-y-4">
           {/* Status / Cooldown Banner */}
-          {cooldownRemaining > 0 ? (
-            <div className="bg-amber-50 border border-amber-200 p-3 rounded-2xl flex items-center gap-3 text-amber-900 text-xs font-semibold">
-              <span className="text-xl animate-spin">⏳</span>
-              <div>
-                <p className="font-bold">Anti-Spam Cooldown Active</p>
-                <p className="text-[11px] text-amber-700">
-                  Please wait <strong>{cooldownRemaining}s</strong> before uploading another photo to protect Admin PC storage.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="bg-emerald-50 border border-emerald-200 p-2.5 rounded-xl text-emerald-900 text-[11px] flex items-center gap-2">
-              <span>🛡️</span>
-              <span><strong>Anti-Spam Active:</strong> Deduplication prevents identical camera snapshots.</span>
-            </div>
-          )}
+          <CooldownStatus onCooldownChange={setIsCoolingDown} />
 
           {/* Toast Notification */}
           {uploadToast && (
@@ -349,7 +342,7 @@ export const MobileWorkerPage: React.FC = () => {
               <span>📷</span> Prescription Snapshot Capture
             </h2>
             <p className="text-xs text-stone-500">
-              Snap photo or select prescription file. The system will cryptographically sign and verify it locally.
+              Snap a photo or select a prescription file. Only its SHA-256 hash is checked; the file itself is not uploaded.
             </p>
 
             <input
@@ -358,7 +351,7 @@ export const MobileWorkerPage: React.FC = () => {
               accept="image/*"
               capture="environment"
               onChange={handleFileChange}
-              disabled={cooldownRemaining > 0 || isUploading}
+              disabled={isCoolingDown || isUploading}
               className="hidden"
               id="mobile-camera-input"
             />
@@ -367,14 +360,14 @@ export const MobileWorkerPage: React.FC = () => {
               <label
                 htmlFor="mobile-camera-input"
                 className={`flex flex-col items-center justify-center p-8 rounded-2xl border-2 border-dashed transition-all cursor-pointer ${
-                  cooldownRemaining > 0
+                  isCoolingDown
                     ? "border-stone-200 bg-stone-100 cursor-not-allowed opacity-60"
                     : "border-emerald-300 bg-emerald-50/50 hover:bg-emerald-50 hover:border-emerald-500 active:scale-98"
                 }`}
               >
                 <span className="text-4xl mb-2">📸</span>
                 <span className="text-xs font-bold text-emerald-900">
-                  {cooldownRemaining > 0 ? `Cooldown (${cooldownRemaining}s)` : "Tap to Snap Photo or Choose File"}
+                  {isCoolingDown ? "Cooldown active" : "Tap to Snap Photo or Choose File"}
                 </span>
                 <span className="text-[10px] text-stone-400 mt-1">JPEG, PNG, WebP supported</span>
               </label>
@@ -386,7 +379,7 @@ export const MobileWorkerPage: React.FC = () => {
 
                 {isHashing ? (
                   <p className="text-xs text-stone-500 font-semibold animate-pulse">
-                    Computing SHA-256 cryptographic signature…
+                    Computing SHA-256 file hash…
                   </p>
                 ) : computedHash ? (
                   <div className="bg-stone-50 p-2 rounded-xl border border-stone-200 text-left">
@@ -398,9 +391,13 @@ export const MobileWorkerPage: React.FC = () => {
                 <div className="flex gap-2">
                   <button
                     onClick={() => {
+                      hashRequestIdRef.current += 1;
+                      hashAbortControllerRef.current?.abort();
+                      hashAbortControllerRef.current = null;
                       setSelectedFile(null);
-                      setPreviewUrl(null);
+                      setPreviewFile(null);
                       setComputedHash(null);
+                      setIsHashing(false);
                       if (fileInputRef.current) fileInputRef.current.value = "";
                     }}
                     className="flex-1 py-2.5 rounded-xl border border-stone-200 text-stone-600 font-bold text-xs hover:bg-stone-50"
@@ -410,10 +407,10 @@ export const MobileWorkerPage: React.FC = () => {
 
                   <button
                     onClick={handleUploadSubmit}
-                    disabled={isUploading || cooldownRemaining > 0}
+                    disabled={isUploading || isCoolingDown || isHashing || !computedHash}
                     className="flex-1 py-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold text-xs shadow-md disabled:opacity-50 flex items-center justify-center gap-1.5"
                   >
-                    {isUploading ? "Verifying…" : "Verify & Upload"}
+                    {isUploading ? "Checking hash…" : "Check Duplicate"}
                   </button>
                 </div>
               </div>
@@ -543,7 +540,7 @@ export const MobileWorkerPage: React.FC = () => {
             <div>
               <p className="font-extrabold text-stone-800">Mobile Encounters View</p>
               <p className="text-[11px] text-stone-400">
-                🔒 RLS Active: Text-only view. Raw audio & image file paths are dropped.
+                Text-only view; access is controlled by the backend.
               </p>
             </div>
             <button
@@ -557,6 +554,10 @@ export const MobileWorkerPage: React.FC = () => {
           {isLoadingRecords ? (
             <div className="py-8 text-center text-xs text-stone-400 animate-pulse">
               Loading local patient records…
+            </div>
+          ) : recordsError ? (
+            <div role="alert" className="bg-rose-50 rounded-2xl p-4 text-xs text-rose-800 border border-rose-200">
+              {recordsError}
             </div>
           ) : mobileRecords.length === 0 ? (
             <div className="bg-white rounded-2xl p-6 text-center text-xs text-stone-400 border border-stone-100">

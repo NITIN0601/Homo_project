@@ -6,7 +6,7 @@ Handles Resend email notifications and WhatsApp Business message dispatch.
 from datetime import datetime, timezone
 from typing import Any
 
-from core.security import require_admin_role
+from core.security import require_admin_hospital_scope, require_admin_role
 from fastapi import APIRouter, Depends, HTTPException
 from schemas.communications import (
     EmailNotificationRequest,
@@ -123,9 +123,10 @@ async def send_instagram_dm_endpoint(
     user: dict[str, Any] = Depends(require_admin_role),
 ):
     """Dispatches or simulates direct Instagram direct message using hospital Instagram account."""
+    require_admin_hospital_scope(user, hospital_id)
     recipient_id = payload.get("recipient_id") or payload.get("recipientId")
     message_text = payload.get("message") or payload.get("text") or "Hello from your healthcare provider."
     if not recipient_id:
         raise HTTPException(status_code=400, detail="recipient_id is required.")
-    res = await send_hospital_instagram_dm(hospital_id, str(recipient_id), str(message_text))
+    res = await send_hospital_instagram_dm(hospital_id, str(recipient_id), str(message_text), user=user)
     return {"status": "success", "delivery": res}

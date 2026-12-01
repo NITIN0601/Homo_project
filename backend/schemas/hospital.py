@@ -3,8 +3,26 @@ Hospital & Doctor Domain Schemas for Multi-Tenant Management.
 """
 
 from core.google_review_links import validate_google_review_url
+from core.llm_config import HospitalLLMSchema
 from core.tenant_domains import normalize_tenant_domain
-from pydantic import BaseModel, Field, field_validator
+from holiday_utils import build_google_holidays_feed
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class HolidayCalendarSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    countryId: str | None = Field(default=None, min_length=1, max_length=50)
+    languageCode: str = Field(default="en", min_length=1, max_length=20)
+
+    @field_validator("countryId", "languageCode")
+    @classmethod
+    def validate_component(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().lower()
+        build_google_holidays_feed(value, "en")
+        return value
 
 
 class HospitalDeploymentSchema(BaseModel):
@@ -23,13 +41,6 @@ class HospitalDeploymentSchema(BaseModel):
             "Mobile (iOS / Android)",
         ]
     )
-
-
-class HospitalLLMSchema(BaseModel):
-    provider: str | None = Field(default="gemini", example="gemini")
-    model_id: str | None = Field(default="gemini-1.5-flash", example="gemini-1.5-flash")
-    api_key: str | None = Field(default="", example="")
-    endpoint_url: str | None = Field(default="", example="")
 
 
 class HospitalPaymentGatewaySchema(BaseModel):
@@ -88,8 +99,8 @@ class HospitalCreateRequest(BaseModel):
     city: str | None = Field(default="Bengaluru", example="Bengaluru")
     state: str | None = Field(default="Karnataka", example="Karnataka")
     country: str | None = Field(default="India", example="India")
-    currency: str | None = Field(default=None, example="INR")
-    currency_symbol: str | None = Field(default=None, example="₹")
+    holidayCalendar: HolidayCalendarSchema = Field(default_factory=HolidayCalendarSchema)
+    currencyOverride: str | None = Field(default=None, min_length=3, max_length=3)
     facility_type: str | None = Field(default="hospital", example="hospital", description="'hospital' or 'clinic'")
     primary_color: str = Field(default="#0d9488", example="#0d9488")
     accent_color: str = Field(default="#14b8a6", example="#14b8a6")
@@ -101,7 +112,7 @@ class HospitalCreateRequest(BaseModel):
     emergency_notice: str | None = Field(default=None)
     legal: dict[str, str | None] | None = Field(default=None)
     deployment: HospitalDeploymentSchema | None = Field(default=None)
-    llm_config: HospitalLLMSchema | None = Field(default=None)
+    llmConfig: HospitalLLMSchema = Field(default_factory=HospitalLLMSchema)
     payment_gateway: HospitalPaymentGatewaySchema | None = Field(default=None)
     google_integration: HospitalGoogleIntegrationSchema | None = Field(default=None)
     social_media: HospitalSocialMediaSchema | None = Field(default=None)
@@ -156,10 +167,6 @@ class DoctorCreateRequest(BaseModel):
     availability: DoctorAvailabilitySchema = Field(default_factory=DoctorAvailabilitySchema)
 
 
-class DevModeToggleRequest(BaseModel):
-    use_mock_data: bool = Field(..., description="True to activate Mock Dev Data, False for Production DB/PostgreSQL")
-
-
 class AdminCustomizationPolicyRequest(BaseModel):
     enabled: bool = False
     sections: list[str] = Field(default_factory=list)
@@ -182,8 +189,8 @@ class HospitalOnboardRequest(BaseModel):
     state: str | None = Field(default="Telangana")
     pincode: str | None = Field(default="500033")
     country: str | None = Field(default="India")
-    currency: str | None = Field(default=None, example="INR")
-    currency_symbol: str | None = Field(default=None, example="₹")
+    holidayCalendar: HolidayCalendarSchema = Field(default_factory=HolidayCalendarSchema)
+    currencyOverride: str | None = Field(default=None, min_length=3, max_length=3)
     facility_type: str | None = Field(default="hospital", example="hospital", description="'hospital' or 'clinic'")
     primary_color: str = Field(default="#1e3a8a")
     accent_color: str = Field(default="#0284c7")
@@ -199,7 +206,7 @@ class HospitalOnboardRequest(BaseModel):
 
     # Deployment, LLM, Payment Accounts & Google Integrations
     deployment: HospitalDeploymentSchema | None = Field(default=None)
-    llm_config: HospitalLLMSchema | None = Field(default=None)
+    llmConfig: HospitalLLMSchema = Field(default_factory=HospitalLLMSchema)
     payment_gateway: HospitalPaymentGatewaySchema | None = Field(default=None)
     google_integration: HospitalGoogleIntegrationSchema | None = Field(default=None)
     social_media: HospitalSocialMediaSchema | None = Field(default=None)

@@ -3,6 +3,7 @@ import type { UserProfile, PatientClinicalMedia } from "@core/types";
 import { formatDateISO } from "../../../shared/utils/format";
 import { Modal, Input, Select, Textarea, Button, Badge } from "../../../shared/ui";
 import { validateClinicalFile } from "../../../shared/utils/fileValidation";
+import { useBlobPreview } from "../../../shared/hooks/useBlobPreview";
 import { auditService } from "../../../core/observability";
 import { USE_MOCK_DATA } from "../../../core/config";
 
@@ -14,8 +15,7 @@ interface ClinicalMediaUploadModalProps {
   onUploadMedia: (media: PatientClinicalMedia) => void;
 }
 
-export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> = ({
-  isOpen,
+const ClinicalMediaUploadForm: React.FC<Omit<ClinicalMediaUploadModalProps, "isOpen">> = ({
   onClose,
   patientList,
   initialPatientId = "usr-001",
@@ -26,24 +26,14 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const { previewUrl, setPreviewFile } = useBlobPreview();
+  const [fileError, setFileError] = useState<string | null>(null);
 
   // Audio Recording Simulation State
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Keep target patient synchronized when modal opens for a specific patient
-  useEffect(() => {
-    if (isOpen) {
-      setTargetPatientId(initialPatientId);
-      setSelectedFileName(null);
-      setPreviewUrl(null);
-      setIsRecording(false);
-      setRecordSeconds(0);
-    }
-  }, [initialPatientId, isOpen]);
 
   // Audio recording timer
   useEffect(() => {
@@ -53,17 +43,6 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
     }
     return () => clearInterval(timer);
   }, [isRecording]);
-
-  const [fileError, setFileError] = useState<string | null>(null);
-
-  // Revoke object URL on unmount or URL change to prevent memory leaks
-  useEffect(() => {
-    return () => {
-      if (previewUrl && previewUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(previewUrl);
-      }
-    };
-  }, [previewUrl]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFileError(null);
@@ -76,17 +55,10 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
         return;
       }
 
-      if (previewUrl && previewUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(previewUrl);
-      }
-
       setSelectedFileName(file.name);
+      setPreviewFile(file.type.startsWith("image/") ? file : null);
       if (!title) {
         setTitle(file.name.replace(/\.[^/.]+$/, ""));
-      }
-      if (file.type.startsWith("image/")) {
-        const url = URL.createObjectURL(file);
-        setPreviewUrl(url);
       }
     }
   };
@@ -108,15 +80,12 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
     if (!USE_MOCK_DATA) return;
     if (!title.trim()) return;
 
-    let finalUrl = previewUrl;
-    if (!finalUrl) {
-      finalUrl =
-        category === "voice"
-          ? "#voice_recorded"
-          : category === "lab_report"
-          ? "https://images.unsplash.com/photo-1532938911079-1b06ac7ceec7?w=800&auto=format&fit=crop&q=80"
-          : "https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?w=800&auto=format&fit=crop&q=80";
-    }
+    const finalUrl =
+      category === "voice"
+        ? "#voice_recorded"
+        : category === "lab_report"
+        ? "https://images.unsplash.com/photo-1532938911079-1b06ac7ceec7?w=800&auto=format&fit=crop&q=80"
+        : "https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?w=800&auto=format&fit=crop&q=80";
 
     const newMedia: PatientClinicalMedia = {
       id: `med-${Date.now().toString(36)}`,
@@ -142,47 +111,11 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
     });
 
     onUploadMedia(newMedia);
-    if (previewUrl && previewUrl.startsWith("blob:")) {
-      URL.revokeObjectURL(previewUrl);
-    }
     onClose();
-    setTitle("");
-    setNotes("");
-    setSelectedFileName(null);
-    setPreviewUrl(null);
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Attach Clinical Media to Patient File"
-      subtitle="Upload tongue observations, skin rash images, audio dictations, or pathology reports"
-      size="md"
-      footer={
-        <div className="flex items-center justify-end gap-2 w-full">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form="clinical-media-upload-form"
-            variant="primary"
-            size="sm"
-            disabled={!USE_MOCK_DATA}
-            className="bg-teal-700 hover:bg-teal-800 text-white font-black"
-          >
-            <span>✓</span> Attach to Patient File
-          </Button>
-        </div>
-      }
-    >
-      <form id="clinical-media-upload-form" onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 text-xs">
+    <form id="clinical-media-upload-form" onSubmit={handleSubmit} className="p-4 sm:p-6 space-y-4 text-xs">
         {!USE_MOCK_DATA ? (
           <div role="alert">Clinical media attachment is unavailable until secure storage and patient access are verified.</div>
         ) : (
@@ -333,9 +266,56 @@ export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> =
         />
           </>
         )}
-      </form>
-    </Modal>
+    </form>
   );
 };
+
+export const ClinicalMediaUploadModal: React.FC<ClinicalMediaUploadModalProps> = ({
+  isOpen,
+  onClose,
+  patientList,
+  initialPatientId = "usr-001",
+  onUploadMedia,
+}) => (
+  <Modal
+    isOpen={isOpen}
+    onClose={onClose}
+    title="Attach Clinical Media to Patient File"
+    subtitle="Upload tongue observations, skin rash images, audio dictations, or pathology reports"
+    size="md"
+    footer={
+      <div className="flex items-center justify-end gap-2 w-full">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          form="clinical-media-upload-form"
+          variant="primary"
+          size="sm"
+          disabled={!USE_MOCK_DATA}
+          className="bg-teal-700 hover:bg-teal-800 text-white font-black"
+        >
+          <span>✓</span> Attach to Patient File
+        </Button>
+      </div>
+    }
+  >
+    {isOpen && (
+      <ClinicalMediaUploadForm
+        key={initialPatientId}
+        onClose={onClose}
+        patientList={patientList}
+        initialPatientId={initialPatientId}
+        onUploadMedia={onUploadMedia}
+      />
+    )}
+  </Modal>
+);
 
 export default ClinicalMediaUploadModal;

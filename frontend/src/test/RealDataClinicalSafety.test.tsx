@@ -57,11 +57,24 @@ describe("real-data clinical safety", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("keeps the simulated transcription fallback in mock mode", async () => {
+  it("uses a synthetic sample without sending or analyzing mock audio", async () => {
     config.mockMode = true;
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
-    const result = await transcribeAudioFile(new Blob(["synthetic audio"]), "en");
-    expect(result.source).toBe("fallback-engine");
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ text: "remote transcript" }) });
+    vi.stubGlobal("fetch", fetch);
+    const audio = new Blob(["SYNTHETIC_AUDIO_CONTENT_MARKER"]);
+    const readAudio = vi.spyOn(audio, "arrayBuffer");
+    const result = await transcribeAudioFile(audio, "en");
+    expect(result.source).toBe("synthetic-demo");
     expect(result.text).not.toBe("");
+    expect(result.text).not.toContain("SYNTHETIC_AUDIO_CONTENT_MARKER");
+    expect(result.text).not.toBe("remote transcript");
+    expect(result.detectedLanguageLabel).toContain("Synthetic");
+    const otherResult = await transcribeAudioFile(new Blob(["different content"]), "en");
+    expect(otherResult).toEqual(result);
+    const defaultResult = await transcribeAudioFile(audio);
+    expect(defaultResult.language).toBe("en");
+    expect(defaultResult.detectedLanguageLabel).toContain("not detected");
+    expect(readAudio).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

@@ -16,6 +16,20 @@ export const dispensaryService = {
 
   // ── Inventory (Admin) ─────────────────────────────────────────────────────────
   inventory: {
+    getForHospital: async (hospitalId: string, signal?: AbortSignal): Promise<InventoryItem[]> => {
+      const items: InventoryItem[] = [];
+      let offset = 0;
+      while (true) {
+        const page = await apiFetch<InventoryItem[]>(
+          `/hospitals/${encodeURIComponent(hospitalId)}/inventory?limit=200&offset=${offset}`,
+          { signal, cache: "no-store" },
+        );
+        if (!Array.isArray(page)) throw new Error("Invalid partner inventory response.");
+        items.push(...page);
+        if (page.length === 0) return items;
+        offset += page.length;
+      }
+    },
     getAll: async (): Promise<InventoryItem[]> => {
       if (USE) return apiFetch("/inventory");
       return []; // falls back to AppContext MOCK_INVENTORY in UI

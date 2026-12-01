@@ -26,6 +26,10 @@ export const BillingInvoicesTab: React.FC<BillingInvoicesTabProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "processing" | "paid">("all");
   const [typeFilter, setTypeFilter] = useState<string>("all");
+  const hasOtherCurrency = invoices.some((invoice) => (invoice.currency || tenant.currency) !== tenant.currency);
+  const displayTotal = (amount: number) => hasOtherCurrency
+    ? "See invoices by currency"
+    : formatCurrency(amount, tenant.currency, tenant.currencySymbol);
 
   // Summary Metrics
   const stats = useMemo(() => {
@@ -107,7 +111,7 @@ export const BillingInvoicesTab: React.FC<BillingInvoicesTabProps> = ({
           <span className="text-[10px] font-extrabold text-stone-400 uppercase tracking-wider block">
             Total Billed
           </span>
-          <p className="text-xl font-black text-stone-900">{formatCurrency(stats.totalBilled, tenant.currency, tenant.currencySymbol)}</p>
+          <p className="text-xl font-black text-stone-900">{displayTotal(stats.totalBilled)}</p>
           <p className="text-[11px] text-stone-500">{stats.totalCount} Invoices Total</p>
         </div>
 
@@ -115,7 +119,7 @@ export const BillingInvoicesTab: React.FC<BillingInvoicesTabProps> = ({
           <span className="text-[10px] font-extrabold text-emerald-800 uppercase tracking-wider block">
             ✓ Collected &amp; Settled
           </span>
-          <p className="text-xl font-black text-emerald-900">{formatCurrency(stats.totalPaid, tenant.currency, tenant.currencySymbol)}</p>
+          <p className="text-xl font-black text-emerald-900">{displayTotal(stats.totalPaid)}</p>
           <p className="text-[11px] text-emerald-700">{stats.paidCount} Paid Invoices</p>
         </div>
 
@@ -124,7 +128,7 @@ export const BillingInvoicesTab: React.FC<BillingInvoicesTabProps> = ({
             <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse" />
             Verification Needed
           </span>
-          <p className="text-xl font-black text-sky-950">{formatCurrency(stats.totalProcessing, tenant.currency, tenant.currencySymbol)}</p>
+          <p className="text-xl font-black text-sky-950">{displayTotal(stats.totalProcessing)}</p>
           <p className="text-[11px] text-sky-800">{stats.processingCount} Awaiting UTR Verification</p>
         </div>
 
@@ -132,7 +136,7 @@ export const BillingInvoicesTab: React.FC<BillingInvoicesTabProps> = ({
           <span className="text-[10px] font-extrabold text-amber-800 uppercase tracking-wider block">
             ⏳ Awaiting Payment
           </span>
-          <p className="text-xl font-black text-amber-900">{formatCurrency(stats.totalPending, tenant.currency, tenant.currencySymbol)}</p>
+          <p className="text-xl font-black text-amber-900">{displayTotal(stats.totalPending)}</p>
           <p className="text-[11px] text-amber-700">{stats.pendingCount} Pending Invoices</p>
         </div>
       </div>

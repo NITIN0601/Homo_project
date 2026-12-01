@@ -20,7 +20,7 @@ export const ENV = {
     import.meta.env.PROD,
     import.meta.env.VITE_USE_MOCK_DATA,
   ),
-  BACKEND_URL:      (import.meta.env.VITE_BACKEND_URL ?? import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api/v1").replace(/\/$/, ""),
+  BACKEND_URL:      (import.meta.env.VITE_BACKEND_URL ?? import.meta.env.VITE_API_BASE_URL ?? "/api/v1").replace(/\/$/, ""),
   TENANT_ID:        import.meta.env.VITE_TENANT_ID ?? "",
   GA_ID:            import.meta.env.VITE_GOOGLE_ANALYTICS_ID ?? "",
   SENTRY_DSN:       import.meta.env.VITE_SENTRY_DSN ?? "",

@@ -31,9 +31,12 @@ import { DispatchesTab } from "../../domains/dispensary-pharmacy/pages/Dispatche
 import { CalendarTab } from "../../domains/scheduling/pages/CalendarTab";
 import { CustomizationTab } from "../../domains/tenant-governance/pages/CustomizationTab";
 import { TeamManagementTab } from "./TeamManagementTab";
+import { AIGovernance } from "./AIGovernance";
 import { AdminModalOrchestrator } from "./AdminModalOrchestrator";
 import { useAdminModals } from "./useAdminModals";
+import { useMobileAdminTabScroll } from "./useMobileAdminTabScroll";
 import { useRequisitionBatch } from "../../domains/dispensary-pharmacy/hooks/useRequisitionBatch";
+import { usePartnerInventory } from "../../domains/dispensary-pharmacy/hooks/usePartnerInventory";
 import type { DoctorTodoItem } from "./adminTypes";
 import { UpdateDoctorModal } from "../../domains/tenant-governance/modals/UpdateDoctorModal";
 import { updateHospitalTenantInRegistry } from "../../core/config/tenants";
@@ -70,7 +73,21 @@ export const AdminDashboard: React.FC = () => {
   const { adminTab, setAdminTab } = useNavigation();
   const { authUser } = useAuth();
   const { tenant, setTenantId } = useTenant();
+  const accountRole = authUser?.role === "super_admin"
+    ? "Platform Administrator"
+    : authUser?.tenant_role
+      ? authUser.tenant_role.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ")
+      : "Partner Administrator";
+  const canLoadInventory = Boolean(authUser && tenant.id &&
+    (authUser.role === "super_admin" || authUser.hospital_id === tenant.id));
+  const partnerInventory = usePartnerInventory(tenant.id, authUser?.id || "", !USE_MOCK_DATA && canLoadInventory);
+  const visibleInventory = USE_MOCK_DATA ? inventory : partnerInventory.items;
+  const inventoryReady = USE_MOCK_DATA || (canLoadInventory && partnerInventory.status === "ready");
+  const inventoryError = !USE_MOCK_DATA && !canLoadInventory
+    ? "Select the partner assigned to your account to view inventory."
+    : partnerInventory.status === "error" ? partnerInventory.message : null;
   const [managingDoctors, setManagingDoctors] = useState(false);
+  const [showAIGovernance, setShowAIGovernance] = useState(false);
   const refreshRoster = async () => {
     const updated = await api.platform.getHospital(tenant.id);
     updateHospitalTenantInRegistry(updated);
@@ -87,6 +104,7 @@ export const AdminDashboard: React.FC = () => {
 
   // Active Tab synchronized with AppContext (URL query param support)
   const activeTab: AdminTab = adminTab || "dashboard";
+  const tabContentRef = useMobileAdminTabScroll(activeTab);
   const setActiveTab = (tab: AdminTab) => setAdminTab(tab);
 
   // ── Feedback Toasts & Notifications ──────────────────────────────────────────
@@ -169,7 +187,6 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-fadeIn">
-      {/* ── HOSPITAL SSOT BRAND & DOCTOR HEADER ──────────────────────────── */}
       <div className="bg-gradient-to-r from-emerald-950 via-stone-900 to-emerald-900 text-white rounded-3xl p-6 card-shadow border border-emerald-800/40">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
@@ -177,19 +194,22 @@ export const AdminDashboard: React.FC = () => {
               🔒
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-black tracking-tight">{tenant.name || HOSPITAL.NAME} Doctor Console</h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight">{tenant.name || HOSPITAL.NAME} Partner Console</h1>
                 <span className="bg-emerald-500/30 text-emerald-200 border border-emerald-400/50 text-[10px] font-bold px-2.5 py-0.5 rounded-full uppercase">
-                  Doctor Admin Access
+                  {accountRole}
                 </span>
               </div>
               <p className="text-emerald-200/90 text-xs mt-0.5">
-                {tenant?.doctor?.title || HOSPITAL.DOCTOR_TITLE} · {tenant?.name || HOSPITAL.NAME}
+                Signed in as {authUser?.name || "user"}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <Button variant="secondary" size="sm" onClick={() => setShowAIGovernance((open) => !open)}>
+              {showAIGovernance ? "Close AI Governance" : "AI Governance"}
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => setManagingDoctors(true)}>Manage doctors</Button>
             <Button
               variant="primary"
@@ -207,12 +227,6 @@ export const AdminDashboard: React.FC = () => {
             >
               <span>📊</span> Excel Sync
             </Button>
-            <div className="bg-stone-800/80 px-3 py-1.5 rounded-xl border border-stone-700 text-stone-300">
-              <span className="text-stone-400">📍 Location:</span> <strong>{tenant.contact.address.city || HOSPITAL.ADDRESS.CITY}</strong> ({tenant.contact.address.pincode || HOSPITAL.ADDRESS.PINCODE})
-            </div>
-            <div className="bg-stone-800/80 px-3 py-1.5 rounded-xl border border-stone-700 text-stone-300">
-              <span className="text-stone-400">📞 Phone:</span> <strong>{tenant.contact.phoneDisplay || HOSPITAL.PHONE_DISPLAY}</strong>
-            </div>
           </div>
         </div>
       </div>
@@ -243,12 +257,21 @@ export const AdminDashboard: React.FC = () => {
       )}
 
       {/* ── ACTIVE TAB RENDERING ── */}
+      {showAIGovernance && <AIGovernance key={tenant.id} hospitalId={tenant.id} />}
+      <div ref={tabContentRef} className="space-y-6">
+      {!USE_MOCK_DATA && (activeTab === "dashboard" || activeTab === "inventory") && inventoryError && (
+        <div role="alert" className="p-3 rounded-xl border border-rose-300 bg-rose-50 text-rose-800 text-xs">
+          Inventory could not be loaded: {inventoryError}
+        </div>
+      )}
       <DashboardErrorBoundary dashboardName="Doctor Admin Portal" tabName={activeTab} key={activeTab}>
         {activeTab === "dashboard" && (
           <OverviewTab
             appointments={appointments}
             patientList={patientList}
-            inventory={inventory}
+            inventory={visibleInventory}
+            inventoryReady={inventoryReady}
+            inventoryReadOnly={!USE_MOCK_DATA}
             pharmacyOrders={pharmacyOrders}
             blockedDates={blockedDates}
             todoList={todoList}
@@ -348,9 +371,10 @@ export const AdminDashboard: React.FC = () => {
           />
         )}
 
-        {activeTab === "inventory" && (
+        {activeTab === "inventory" && inventoryReady && (
           <DispensaryInventoryTab
-            inventory={inventory}
+            inventory={visibleInventory}
+            readOnly={!USE_MOCK_DATA}
             requisitionBatch={requisitionBatch}
             onToggleAddToBatch={toggleAddToBatch}
             onUpdateBatchQuantity={updateBatchQuantity}
@@ -360,6 +384,9 @@ export const AdminDashboard: React.FC = () => {
             onOpenCreatePOModal={() => modals.setIsCreatePOModalOpen(true)}
             onAddAllLowStock={addAllLowStockToBatch}
           />
+        )}
+        {activeTab === "inventory" && !inventoryReady && !inventoryError && (
+          <p role="status">Loading partner inventory…</p>
         )}
 
         {activeTab === "dispatches" && (
@@ -383,8 +410,9 @@ export const AdminDashboard: React.FC = () => {
         )}
 
         {activeTab === "customization" && <CustomizationTab />}
-        {activeTab === "team" && <TeamManagementTab hospitalId={tenant.id} />}
+        {activeTab === "team" && <TeamManagementTab key={tenant.id} hospitalId={tenant.id} />}
       </DashboardErrorBoundary>
+      </div>
 
       {/* ── MODAL ORCHESTRATION LAYER ── */}
       <UpdateDoctorModal isOpen={managingDoctors} onClose={() => setManagingDoctors(false)} hospital={tenant}
@@ -404,18 +432,7 @@ export const AdminDashboard: React.FC = () => {
 
         cancellingAppointmentId={modals.cancellingAppointmentId}
         onCloseCancelModal={() => modals.setCancellingAppointmentId(null)}
-        onConfirmCancelAppointment={async (id) => {
-          cancelAppointment(id);
-          modals.setCancellingAppointmentId(null);
-          try {
-            await api.appointments.updateStatus(id, "Cancelled");
-          } catch (err) {
-            sendCrashReport(err instanceof Error ? err : new Error(String(err)));
-            if (import.meta.env.DEV) {
-              console.warn("Backend sync notice for appointment cancellation:", err);
-            }
-          }
-        }}
+        onConfirmCancelAppointment={cancelAppointment}
 
         prescribeModalPatient={modals.prescribeModalPatient}
         onClosePrescribeModal={() => modals.setPrescribeModalPatient(null)}
@@ -433,13 +450,15 @@ export const AdminDashboard: React.FC = () => {
 
         postFeeModalPatient={modals.postFeeModalPatient}
         onClosePostFeeModal={() => modals.setPostFeeModalPatient(null)}
+        canOverrideInvoiceCurrency={
+          tenant.featureLimits?.allowInvoiceCurrencyOverride === true &&
+          (authUser?.role === "admin" || authUser?.role === "super_admin" ||
+            (tenant.features.allowInvoiceCurrencyOverride === true &&
+              authUser?.permissions?.includes("billing.currency.override") === true))
+        }
         onPostInvoice={async (newInvoice) => {
-          postConsultationInvoice(newInvoice);
-          try {
-            await api.invoices.create(newInvoice);
-          } catch (err) {
-            console.warn("Backend sync notice for new invoice:", err);
-          }
+          const savedInvoice = await api.invoices.create(newInvoice);
+          postConsultationInvoice(savedInvoice);
         }}
 
         isUploadPrescriptionOpen={modals.isUploadPrescriptionOpen}

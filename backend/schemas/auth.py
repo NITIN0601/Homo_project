@@ -2,7 +2,8 @@
 Authentication & User Request Schemas.
 """
 
-from pydantic import BaseModel, Field
+from core.currency_utils import resolve_country_code
+from pydantic import BaseModel, Field, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -21,6 +22,17 @@ class RegisterRequest(BaseModel):
     role: str | None = Field(default="patient", example="patient")
     phone: str | None = Field(default=None, example="+1234567890")
     hospital_id: str | None = Field(default="default", example="default")
+    countryCode: str | None = Field(default=None, min_length=2, max_length=2)
+
+    @field_validator("countryCode")
+    @classmethod
+    def validate_country_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        code = resolve_country_code(value)
+        if code is None:
+            raise ValueError("Select a valid country code.")
+        return code
 
 
 class SendOtpRequest(BaseModel):

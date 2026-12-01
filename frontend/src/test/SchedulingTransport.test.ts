@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { schedulingService, type BookingRequest } from "../domains/scheduling/api/schedulingService";
+import { tokenStorage } from "../core/security/tokenStorage";
 
 vi.mock("../core/config", async (original) => ({
   ...await original<typeof import("../core/config")>(),
   USE_MOCK_DATA: false,
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  tokenStorage.clearToken();
+});
 
 describe("scheduling transport", () => {
   it("forwards every booking field unchanged in connected mode", async () => {
@@ -53,6 +57,20 @@ describe("scheduling transport", () => {
     expect(await schedulingService.appointments.assignDoctor("appointment-a", "doctor-b")).toEqual(record);
     expect(fetch.mock.calls[0][0]).toContain("/appointments/appointment-a/doctor");
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ doctor_id: "doctor-b" });
+  });
+
+  it("uses authenticated status updates and surfaces server rejection", async () => {
+    tokenStorage.setToken("synthetic-token");
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
+      JSON.stringify({ detail: "Not authorized for this clinic." }), { status: 403 },
+    ));
+    await expect(schedulingService.appointments.updateStatus("appointment/a", "Cancelled"))
+      .rejects.toThrow("Not authorized for this clinic.");
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls[0][0]).toContain("/api/v1/appointments/appointment%2Fa/status");
+    expect(fetch.mock.calls[0][1]?.method).toBe("PUT");
+    expect(fetch.mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer synthetic-token" });
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ status: "Cancelled" });
   });
 
   it("propagates calendar conflicts and deletes only the requested block", async () => {

@@ -8,6 +8,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   isLoading?: boolean;
+  loadingLabel?: string;
   fullWidth?: boolean;
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
@@ -41,6 +42,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       variant = "primary",
       size = "md",
       isLoading = false,
+      loadingLabel = "Loading",
       fullWidth = false,
       leftIcon,
       rightIcon,
@@ -48,35 +50,42 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       className,
       children,
       type = "button",
+      "aria-busy": ariaBusy,
       ...props
     },
     ref
   ) => {
     return (
-      <button
-        ref={ref}
-        type={type}
-        disabled={disabled || isLoading}
-        className={cn(
-          "inline-flex items-center justify-center gap-2 font-sans select-none cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none active:scale-[0.98]",
-          variantStyles[variant],
-          sizeStyles[size],
-          fullWidth && "w-full",
-          className
-        )}
-        {...props}
-      >
-        {isLoading ? (
-          <span
-            aria-hidden="true"
-            className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin shrink-0"
-          />
-        ) : (
-          leftIcon && <span className="shrink-0">{leftIcon}</span>
-        )}
-        {children && <span>{children}</span>}
-        {!isLoading && rightIcon && <span className="shrink-0">{rightIcon}</span>}
-      </button>
+      <>
+        <button
+          ref={ref}
+          type={type}
+          disabled={disabled || isLoading}
+          aria-busy={isLoading ? true : ariaBusy}
+          className={cn(
+            "inline-flex items-center justify-center gap-2 font-sans select-none cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none active:scale-[0.98]",
+            variantStyles[variant],
+            sizeStyles[size],
+            fullWidth && "w-full",
+            className
+          )}
+          {...props}
+        >
+          {isLoading ? (
+            <span
+              aria-hidden="true"
+              className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin shrink-0"
+            />
+          ) : (
+            leftIcon && <span className="shrink-0">{leftIcon}</span>
+          )}
+          {children && <span>{children}</span>}
+          {!isLoading && rightIcon && <span className="shrink-0">{rightIcon}</span>}
+        </button>
+        <span className="sr-only" role="status" aria-live="polite">
+          {isLoading ? loadingLabel : ""}
+        </span>
+      </>
     );
   }
 );

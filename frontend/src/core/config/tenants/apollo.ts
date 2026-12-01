@@ -55,6 +55,7 @@ const APOLLO_DOCTORS: HospitalDoctor[] = [
 
 export const APOLLO_DEMO_TENANT: HospitalTenantConfig = {
   id: "apollo",
+  holidayCalendar: { countryId: "indian", languageCode: "en" },
   slug: "apollo",
   domain: "apollo.telecare.in",
   subdomains: ["apollo", "telecare"],

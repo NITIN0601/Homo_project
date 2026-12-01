@@ -1,24 +1,35 @@
 #!/usr/bin/env python3
 """
-Annual Indian Holidays & Festivals Sync Script
+Annual Public Holidays & Festivals Sync Script
 ==============================================
-Fetches public holidays directly from Google's public iCal servers
-(Calendar ID: en.indian#holiday@group.v.calendar.google.com) and persists
-them locally to backend/data/holidays_{year}.json.
-
-Scheduled to run once a year (on 1st January) or on demand.
+Fetches public holidays from Google's public iCal servers and persists
+feed-specific JSON files under backend/data/. Run on demand or schedule externally.
 
 Usage:
-    python scripts/sync_google_holidays.py --year 2026
-    python scripts/sync_google_holidays.py --year 2027 --country indian
+    python scripts/sync_google_holidays.py --all-hospitals --year 2026
+    python scripts/sync_google_holidays.py --year 2027 --country usa --language en
 """
 
 import argparse
 import json
+import os
 import re
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
+
+_project_root = str(Path(__file__).resolve().parents[1])
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from backend.holiday_utils import (  # noqa: E402
+    build_google_holidays_feed,
+    build_holiday_cache_filename,
+    build_holiday_entry,
+    clean_ics_text,
+    resolve_hospital_holiday_calendar,
+)
 
 # Try standard libraries
 try:
@@ -35,102 +46,15 @@ except ImportError:
     HAS_ICS = False
 
 
-# ─── Standardized Cultural Emoji Dictionary for Indian Festivals & Holidays ───
-HOLIDAY_EMOJI_DICT: dict[str, str] = {
-    # Harvest & Winter
-    "bhogi": "🔥",
-    "lohri": "🔥",
-    "makar sankranti": "🪁",
-    "pongal": "🪁",
-    "sankranti": "🪁",
-    "vasant panchami": "🛐",
-    "basant panchami": "🛐",
-
-    # National & Gazetted
-    "republic day": "🇮🇳",
-    "independence day": "🇮🇳",
-    "gandhi jayanti": "🕊️",
-    "ambedkar": "📜",
-
-    # Hindu Festivals & Observances
-    "maha shivaratri": "🥛",
-    "shivaratri": "🥛",
-    "holika dahan": "🔥",
-    "chhoti holi": "🔥",
-    "holi": "🎨",
-    "ugadi": "🌿",
-    "gudi padwa": "🌿",
-    "rama navami": "👑",
-    "ram navami": "👑",
-    "buddha purnima": "🪷",
-    "jagannath": "🛕",
-    "ratha yatra": "🛕",
-    "raksha bandhan": "👫",
-    "rakhi": "👫",
-    "krishna janmashtami": "👑",
-    "janmashtami": "👑",
-    "ganesh chaturthi": "🐘",
-    "vinayaka": "🐘",
-    "maha navami": "🔱",
-    "durga puja": "🔱",
-    "dussehra": "🏹",
-    "dasara": "🏹",
-    "vijayadashami": "🏹",
-    "karwa chauth": "🌕",
-    "naraka chaturdashi": "🪔",
-    "diwali": "🪔",
-    "deepavali": "🪔",
-    "govardhan": "👫",
-    "bhai dooj": "👫",
-    "chhath puja": "☀️",
-    "chhath": "☀️",
-
-    # Islamic Holidays
-    "eid al-fitr": "🌙",
-    "ramadan": "🌙",
-    "eid al-adha": "🐑",
-    "bakrid": "🐑",
-    "muharram": "🛐",
-    "ashura": "🛐",
-    "milad un-nabi": "🕌",
-    "id-e-milad": "🕌",
-
-    # Christian Holidays
-    "good friday": "✝️",
-    "easter": "🥚",
-    "christmas": "🎄",
-
-    # Sikh Holidays
-    "guru nanak": "🪯",
-
-    # State Holidays
-    "rajyotsava": "💛",
-}
-
-
-def map_emoji_for_holiday(name: str) -> str:
-    """Map contextual emoji based on Indian festival/holiday name dictionary."""
-    name_lower = name.lower()
-    for keyword, emoji in HOLIDAY_EMOJI_DICT.items():
-        if keyword in name_lower:
-            return emoji
-    return "✨"
-
-
-def clean_ics_text(text: str) -> str:
-    """Unescape ICS multi-line wrapping and escaped commas/semicolons."""
-    unfolded = re.sub(r"\r?\n[ \t]", "", text)
-    unfolded = unfolded.replace(r"\,", ",").replace(r"\;", ";").replace(r"\n", " ").strip()
-    return unfolded
-
-
-def fetch_google_holidays(country_id: str = "indian", language_code: str = "en", year: int = 2026) -> list[dict]:
+def fetch_google_holidays(
+    country_id: str,
+    language_code: str,
+    year: int,
+) -> list[dict]:
     """
     Fetches public holidays directly from Google's public iCal servers without API keys.
     """
-    calendar_id = f"{language_code}.{country_id}#holiday@group.v.calendar.google.com"
-    encoded_cal = f"{language_code}.{country_id}%23holiday%40group.v.calendar.google.com"
-    ical_url = f"https://calendar.google.com/calendar/ical/{encoded_cal}/public/basic.ics"
+    calendar_id, ical_url = build_google_holidays_feed(country_id, language_code)
 
     print(f"Connecting to Google Calendar public servers for '{country_id.upper()}' ({year})...")
     print(f"Calendar ID: {calendar_id}")
@@ -166,26 +90,18 @@ def fetch_google_holidays(country_id: str = "indian", language_code: str = "en",
                 event_date = event.begin.date()
                 if event_date.year == year:
                     name = event.name or "Holiday"
-                    name_lower = name.lower()
-                    if any(k in name_lower for k in ["republic day", "independence day", "gandhi jayanti"]):
-                        hol_type = "national"
-                    elif "rajyotsava" in name_lower:
-                        hol_type = "state"
-                    else:
-                        hol_type = "festival"
-
-                    holidays_found.append({
-                        "date": event_date.strftime("%Y-%m-%d"),
-                        "year": event_date.year,
-                        "month": event_date.month,
-                        "day": event_date.day,
-                        "name": name,
-                        "type": hol_type,
-                        "description": event.description or "Public Holiday",
-                        "emoji": map_emoji_for_holiday(name),
-                        "source": "google_calendar_feed",
-                        "calendar_id": calendar_id,
-                    })
+                    holidays_found.append(
+                        build_holiday_entry(
+                            event_date.year,
+                            event_date.month,
+                            event_date.day,
+                            name,
+                            event.description or "Public Holiday",
+                            calendar_id,
+                            country_id,
+                            language_code,
+                        )
+                    )
         except Exception as e:
             print(f"Warning: ics library failed to parse ({e}), falling back to regex parser...")
             holidays_found = []
@@ -207,31 +123,21 @@ def fetch_google_holidays(country_id: str = "indian", language_code: str = "en",
 
             event_month = int(raw_date[4:6])
             event_day = int(raw_date[6:8])
-            ymd = f"{event_year:04d}-{event_month:02d}-{event_day:02d}"
 
             name = clean_ics_text(summary_match.group(1))
-            desc = clean_ics_text(desc_match.group(1)) if desc_match else "Observance in India"
-
-            name_lower = name.lower()
-            if any(k in name_lower for k in ["republic day", "independence day", "gandhi jayanti"]):
-                hol_type = "national"
-            elif "rajyotsava" in name_lower:
-                hol_type = "state"
-            else:
-                hol_type = "festival"
-
-            holidays_found.append({
-                "date": ymd,
-                "year": event_year,
-                "month": event_month,
-                "day": event_day,
-                "name": name,
-                "type": hol_type,
-                "description": desc,
-                "emoji": map_emoji_for_holiday(name),
-                "source": "google_calendar_feed",
-                "calendar_id": calendar_id,
-            })
+            desc = clean_ics_text(desc_match.group(1)) if desc_match else "Public holiday"
+            holidays_found.append(
+                build_holiday_entry(
+                    event_year,
+                    event_month,
+                    event_day,
+                    name,
+                    desc,
+                    calendar_id,
+                    country_id,
+                    language_code,
+                )
+            )
 
     # Deduplicate by (date, name) and sort chronologically
     seen = set()
@@ -246,29 +152,76 @@ def fetch_google_holidays(country_id: str = "indian", language_code: str = "en",
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Sync Indian public holidays from Google Calendar into local system.")
+    parser = argparse.ArgumentParser(description="Sync configured public holidays from Google Calendar.")
     parser.add_argument("--year", type=int, default=datetime.now().year, help="Year to sync (default: current year)")
-    parser.add_argument("--country", type=str, default="indian", help="Country ID (default: 'indian')")
+    parser.add_argument(
+        "--country",
+        type=str,
+        default=None,
+        help="Google holiday calendar country ID",
+    )
+    parser.add_argument(
+        "--language",
+        type=str,
+        default="en",
+        help="Google holiday calendar language code",
+    )
     parser.add_argument("--output-dir", type=str, default="backend/data", help="Output directory for JSON file")
+    parser.add_argument("--all-hospitals", action="store_true", help="Sync each distinct active hospital feed")
+    parser.add_argument("--hospitals-file", type=Path, default=Path("backend/data/hospitals.json"))
     args = parser.parse_args()
 
-    holidays = fetch_google_holidays(country_id=args.country, year=args.year)
-    if not holidays:
-        print(f"Warning: No holidays retrieved for {args.year}.")
-        sys.exit(1)
+    if not args.all_hospitals and not args.country:
+        parser.error("Choose --all-hospitals or specify --country.")
+    feeds = {(args.country, args.language)} if args.country else set()
+    skipped = False
+    if args.all_hospitals:
+        try:
+            with args.hospitals_file.open(encoding="utf-8") as file:
+                hospitals = json.load(file)
+            if not isinstance(hospitals, list):
+                raise ValueError("Hospital data must be a list.")
+            feeds = set()
+            for hospital in hospitals:
+                if not isinstance(hospital, dict):
+                    raise ValueError("Invalid hospital record.")
+                if not hospital.get("isActive", True):
+                    continue
+                calendar = resolve_hospital_holiday_calendar(hospital)
+                if calendar:
+                    feeds.add((calendar["countryId"], calendar["languageCode"]))
+                else:
+                    print(f"Warning: hospital {hospital.get('id', '<unknown>')} has no holiday calendar.")
+                    skipped = True
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"Unable to load hospital calendars: {exc}", file=sys.stderr)
+            sys.exit(1)
+        if not feeds:
+            print("No configured active hospital holiday feeds.", file=sys.stderr)
+            sys.exit(1)
 
+    failed = skipped
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_file = out_dir / f"holidays_{args.year}.json"
-
-    with open(out_file, "w", encoding="utf-8") as f:
-        json.dump(holidays, f, indent=2, ensure_ascii=False)
-
-    print(f"\n✓ Successfully synced {len(holidays)} holidays for {args.year}!")
-    print(f"✓ Saved to local system storage: {out_file.resolve()}\n")
-    print(f"--- Top 10 Holidays in {args.year} ---")
-    for h in holidays[:10]:
-        print(f"{h['date']} | {h.get('emoji', '✨')} {h['name']} ({h['type']})")
+    for country, language in sorted(feeds):
+        holidays = fetch_google_holidays(country_id=country, language_code=language, year=args.year)
+        if not holidays:
+            print(f"Warning: No holidays retrieved for {country}/{language} in {args.year}.")
+            failed = True
+            continue
+        out_file = out_dir / build_holiday_cache_filename(args.year, country, language)
+        temp_name = None
+        try:
+            with tempfile.NamedTemporaryFile("w", dir=out_dir, delete=False, encoding="utf-8") as file:
+                temp_name = file.name
+                json.dump(holidays, file, indent=2, ensure_ascii=False)
+            os.replace(temp_name, out_file)
+        finally:
+            if temp_name and os.path.exists(temp_name):
+                os.unlink(temp_name)
+        print(f"Synced {len(holidays)} holidays to {out_file.resolve()}.")
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

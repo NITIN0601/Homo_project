@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import type { BookedAppointment, InventoryItem, UserProfile, AdminTab, VisitSummaryRecord } from "@core/types";
 import type { PharmacyPurchaseOrder, DoctorTodoItem } from "./adminTypes";
 import { HOSPITAL, INVENTORY as INV_CONFIG } from "../../core/config";
@@ -10,6 +10,8 @@ interface OverviewTabProps {
   appointments: BookedAppointment[];
   patientList: UserProfile[];
   inventory: InventoryItem[];
+  inventoryReady?: boolean;
+  inventoryReadOnly?: boolean;
   pharmacyOrders: PharmacyPurchaseOrder[];
   blockedDates: Array<{ id: string; date: string; reason?: string }>;
   todoList: DoctorTodoItem[];
@@ -21,7 +23,7 @@ interface OverviewTabProps {
   onOpenBatchModalWithLowStock: () => void;
   onOpenCreatePOModal: () => void;
   onOpenRequisitionBatchSingle: (item: InventoryItem, qty: number) => void;
-  onStartConsultation: (appointmentId: string) => void;
+  onStartConsultation: (appointmentId: string) => Promise<void>;
   onOpenVoiceStudioForUser: (user: UserProfile) => void;
   onToggleTodo: (id: string) => void;
   onAddTodo: (todo: DoctorTodoItem) => void;
@@ -33,6 +35,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   appointments,
   patientList,
   inventory,
+  inventoryReady = true,
+  inventoryReadOnly = false,
   pharmacyOrders,
   blockedDates,
   todoList,
@@ -55,10 +59,13 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const [newTodoText, setNewTodoText] = useState("");
   const [newTodoPriority, setNewTodoPriority] = useState<"High" | "Normal" | "Routine">("High");
   const [newTodoCategory, setNewTodoCategory] = useState<"Prescription" | "Follow-up" | "Inventory" | "Review">("Prescription");
+  const [startingConsultation, setStartingConsultation] = useState(false);
+  const [consultationError, setConsultationError] = useState("");
+  const startingRef = useRef(false);
 
   const lowStockItems = useMemo(
-    () => inventory.filter((i) => i.stockQty <= INV_CONFIG.LOW_STOCK_THRESHOLD),
-    [inventory]
+    () => inventory.filter((i) => i.stockQty <= (inventoryReadOnly ? i.reorderQty : INV_CONFIG.LOW_STOCK_THRESHOLD)),
+    [inventory, inventoryReadOnly]
   );
 
   const upcomingPatientRecord = useMemo(() => {
@@ -96,6 +103,22 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     };
     onAddTodo(item);
     setNewTodoText("");
+  };
+
+  const handleStartConsultation = async (appointmentId: string) => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStartingConsultation(true);
+    setConsultationError("");
+    try {
+      await onStartConsultation(appointmentId);
+      onSetActiveTab("appointments");
+    } catch (error) {
+      setConsultationError(error instanceof Error ? error.message : "Unable to start the consultation.");
+    } finally {
+      startingRef.current = false;
+      setStartingConsultation(false);
+    }
   };
 
   return (
@@ -171,8 +194,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               📦
             </div>
             <div>
-              <p className="text-lg font-black text-stone-800">{inventory.length}</p>
-              <p className="text-stone-500 text-[11px] font-bold">Stock ({lowStockItems.length} Low)</p>
+              <p className="text-lg font-black text-stone-800">{inventoryReady ? inventory.length : "—"}</p>
+              <p className="text-stone-500 text-[11px] font-bold">
+                {inventoryReady ? `Stock (${lowStockItems.length} Low)` : "Inventory unavailable"}
+              </p>
             </div>
           </div>
           <div className="mt-1.5 text-[10px] text-purple-700 font-bold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
@@ -220,7 +245,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
       </div>
 
       {/* ── URGENT CRITICAL DISPENSARY SUPPLIES TO ORDER BANNER ── */}
-      <div className="bg-gradient-to-r from-amber-950 via-rose-950 to-stone-900 text-white p-5 rounded-3xl card-shadow border border-amber-500/40 space-y-4">
+      {inventoryReady && <div className="bg-gradient-to-r from-amber-950 via-rose-950 to-stone-900 text-white p-5 rounded-3xl card-shadow border border-amber-500/40 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-300 border border-amber-400/30 flex items-center justify-center text-xl font-black">
@@ -237,14 +262,16 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               </div>
               <p className="text-xs text-amber-200/80 mt-0.5">
                 {lowStockItems.length > 0
-                  ? `${lowStockItems.length} essential hospital polycrests have reached critical dispensing thresholds. Reorder now to avoid treatment disruption.`
-                  : "All dispensary homeopathic remedies are currently at safe inventory thresholds."}
+                  ? inventoryReadOnly
+                    ? `${lowStockItems.length} inventory items are at or below their reorder threshold.`
+                    : `${lowStockItems.length} essential hospital polycrests have reached critical dispensing thresholds. Reorder now to avoid treatment disruption.`
+                  : inventory.length ? "No items are currently below the displayed threshold." : "No inventory items are available."}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {lowStockItems.length > 0 && (
+            {!inventoryReadOnly && lowStockItems.length > 0 && (
               <button
                 onClick={onOpenBatchModalWithLowStock}
                 className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-black text-xs shadow-md transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
@@ -252,12 +279,12 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                 <span>⚡</span> 1-Click Reorder All Low-Stock ({lowStockItems.length})
               </button>
             )}
-            <button
+            {!inventoryReadOnly && <button
               onClick={onOpenCreatePOModal}
               className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition-all cursor-pointer flex items-center gap-1.5"
             >
               <span>➕</span> Create Custom PO
-            </button>
+            </button>}
             <button
               onClick={() => onSetActiveTab("inventory")}
               className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition-all cursor-pointer flex items-center gap-1"
@@ -287,17 +314,17 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   </p>
                   <p className="text-[10px] text-stone-400 mt-0.2 font-mono">Supplier: {item.supplier}</p>
                 </div>
-                <button
+                {!inventoryReadOnly && <button
                   onClick={() => onOpenRequisitionBatchSingle(item, 25)}
                   className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-[11px] font-black cursor-pointer shadow-xs transition-all active:scale-95"
                 >
                   Reorder →
-                </button>
+                </button>}
               </div>
             ))}
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Two-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -403,10 +430,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                   <Button
                     size="sm"
                     variant="primary"
-                    onClick={() => {
-                      onStartConsultation(upcomingPatientRecord.appointment.id);
-                      onSetActiveTab("appointments");
-                    }}
+                    isLoading={startingConsultation}
+                    onClick={() => void handleStartConsultation(upcomingPatientRecord.appointment.id)}
                   >
                     🩺 Start Consultation
                   </Button>
@@ -438,6 +463,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     💬 WhatsApp
                   </Button>
                 </div>
+                {consultationError && <p role="alert" className="text-xs text-rose-200">{consultationError}</p>}
               </div>
             </div>
           )}

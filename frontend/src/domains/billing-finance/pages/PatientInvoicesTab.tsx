@@ -58,6 +58,7 @@ export const PatientInvoicesTab: React.FC<PatientInvoicesTabProps> = ({
         }}
         currency={tenant.currency}
         currencySymbol={tenant.currencySymbol}
+        hasOtherCurrency={patientInvoices.some((invoice) => (invoice.currency || tenant.currency) !== tenant.currency)}
       />
 
       {/* ── Consultation Fees & Online Invoicing ───────────────────────── */}

@@ -4,7 +4,6 @@ Loads environment variables from root and backend .env files.
 """
 
 import os
-import sys
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -26,6 +25,24 @@ if backend_env.is_file():
 load_dotenv()
 
 
+def _weak_jwt_secret(secret: str) -> bool:
+    insecure_patterns = (
+        "agastya-local",
+        "dummy",
+        "super-secret",
+        "example",
+        "changeme",
+        "ehr-platform",
+        "replace-with",
+        "replace_with",
+    )
+    return (
+        len(secret.strip()) < 32
+        or secret != secret.strip()
+        or any(pattern in secret.lower() for pattern in insecure_patterns)
+    )
+
+
 class Settings:
     # Environment Mode
     APP_ENV: str = os.getenv("APP_ENV", "development")
@@ -44,7 +61,7 @@ class Settings:
     POSTGRES_PASSWORD: str = os.getenv("POSTGRES_PASSWORD", "")
 
     # Authentication & Security
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "ehr-platform-jwt-secret-key-2026-secure-auth")
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_DAYS: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_DAYS", "7"))
 
@@ -97,7 +114,7 @@ class Settings:
     OLLAMA_ENDPOINT: str = os.getenv("OLLAMA_ENDPOINT", "http://127.0.0.1:11434")
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
     RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "Healthcare Hospital <onboarding@resend.dev>")
-    GOOGLE_CALENDAR_ID: str = os.getenv("GOOGLE_CALENDAR_ID", "en.indian#holiday@group.v.calendar.google.com")
+    GOOGLE_APPOINTMENTS_CALENDAR_ID: str = os.getenv("GOOGLE_APPOINTMENTS_CALENDAR_ID", "").strip()
     GOOGLE_APPLICATION_CREDENTIALS: str = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "backend/credentials.json")
     GOOGLE_PLACES_API_KEY: str = os.getenv("GOOGLE_PLACES_API_KEY", "")
     TYPESAFE_API_KEY: str = os.getenv("TYPESAFE_API_KEY", "")
@@ -121,22 +138,10 @@ class Settings:
     RATE_LIMIT_STORAGE_URI: str = os.getenv("RATE_LIMIT_STORAGE_URI", "memory://")
 
     def __init__(self):
-        _insecure_patterns = [
-            "agastya-local",
-            "dummy",
-            "super-secret",
-            "example",
-            "changeme",
-            "ehr-platform",
-            "replace-with",
-            "replace_with",
-        ]
-        if self.IS_PRODUCTION and (
-            not self.JWT_SECRET or len(self.JWT_SECRET) < 32 or any(p in self.JWT_SECRET.lower() for p in _insecure_patterns)
-        ):
-            sys.exit(
-                "FATAL: JWT_SECRET must be a secure random value in production. "
-                'Generate with: python -c "import secrets; print(secrets.token_hex(64))"'
+        if _weak_jwt_secret(self.JWT_SECRET):
+            raise RuntimeError(
+                "JWT_SECRET must be a securely generated value of at least 32 characters in every environment. "
+                'Generate with: python -c "import secrets; print(secrets.token_hex(32))"'
             )
 
     def validate_production(self) -> None:
@@ -144,19 +149,7 @@ class Settings:
         if not self.IS_PRODUCTION:
             return
         errors: list[str] = []
-        _weak_jwt = (
-            "agastya-local",
-            "dummy",
-            "super-secret",
-            "example",
-            "changeme",
-            "ehr-platform",
-            "replace-with",
-            "replace_with",
-        )
-        if not self.JWT_SECRET or len(self.JWT_SECRET) < 32 or any(
-            pattern in self.JWT_SECRET.lower() for pattern in _weak_jwt
-        ):
+        if _weak_jwt_secret(self.JWT_SECRET):
             errors.append("JWT_SECRET is missing or uses a weak/default value (<32 chars)")
         if not self.SUPABASE_ANON_KEY or any(
             marker in self.SUPABASE_ANON_KEY.lower() for marker in ("dummy", "replace-with", "replace_with")
@@ -209,4 +202,4 @@ def get_supabase_service_key() -> str:
 
 
 def is_mock_enabled() -> bool:
-    return os.getenv("USE_MOCK_DATA", str(settings.USE_MOCK_DATA)).lower() in ("true", "1", "yes")
+    return settings.USE_MOCK_DATA

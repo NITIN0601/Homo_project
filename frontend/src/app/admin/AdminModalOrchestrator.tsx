@@ -40,6 +40,7 @@ export interface AdminModalOrchestratorProps {
   postFeeModalPatient: UserProfile | null;
   onClosePostFeeModal: () => void;
   onPostInvoice: (newInvoice: ConsultationInvoice) => Promise<void>;
+  canOverrideInvoiceCurrency: boolean;
 
   isUploadPrescriptionOpen: boolean;
   onCloseUploadPrescription: () => void;
@@ -100,6 +101,7 @@ export const AdminModalOrchestrator: React.FC<AdminModalOrchestratorProps> = ({
   postFeeModalPatient,
   onClosePostFeeModal,
   onPostInvoice,
+  canOverrideInvoiceCurrency,
 
   isUploadPrescriptionOpen,
   onCloseUploadPrescription,
@@ -170,6 +172,7 @@ export const AdminModalOrchestrator: React.FC<AdminModalOrchestratorProps> = ({
         patient={postFeeModalPatient}
         onClose={onClosePostFeeModal}
         onPostInvoice={onPostInvoice}
+        canOverrideCurrency={canOverrideInvoiceCurrency}
       />
 
       <DoctorPrescriptionUploadModal

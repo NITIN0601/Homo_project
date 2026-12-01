@@ -187,6 +187,16 @@ describe("AppContext State Machine & Reducer Regression Suite", () => {
       expect(nextState.isAuthModalOpen).toBe(false);
     });
 
+    it("opens a staff workspace without retaining the previous admin tab", () => {
+      const user: AuthUser = {
+        id: "staff-a", name: "Synthetic Staff", initials: "SS", email: "staff@example.test",
+        role: "staff", hospital_id: "clinic-a", permissions: ["inventory.read"],
+      };
+      const nextState = appReducer({ ...baseState, adminTab: "patients" }, { type: "LOGIN", payload: user });
+      expect(nextState.activePage).toBe("admin-dashboard");
+      expect(nextState.adminTab).toBe("dashboard");
+    });
+
     it("authenticates patient user and retains patient-safe page", () => {
       const patientUser: AuthUser = {
         id: "usr-001",

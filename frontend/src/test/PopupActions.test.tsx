@@ -21,6 +21,7 @@ import { Modal } from "../shared/ui/Modal";
 import { ExcelSyncModal } from "../domains/dispensary-pharmacy/modals/ExcelSyncModal";
 import { PrescriptionCaptureModal } from "../domains/dispensary-pharmacy/modals/PrescriptionCaptureModal";
 import { AdminVoiceStudioModal } from "../domains/clinical-ehr/components/voice/AdminVoiceStudioModal";
+import { AppointmentCancellationModal } from "../domains/scheduling/modals/AppointmentCancellationModal";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -122,31 +123,21 @@ describe("popup actions and portal boundaries", () => {
   });
 
   it("portals nested provider settings outside a clipping ancestor without provider calls", () => {
-    const providerCall = vi.fn();
     const closeParent = vi.fn();
     const closeProvider = vi.fn();
     act(() => root.render(
       <Modal isOpen onClose={closeParent} title="Clinical scribe">
       <div style={{ overflow: "hidden", transform: "translateX(0)" }}>
-        <VoiceStudioProviderModal
-          isOpen onClose={closeProvider}
-          activeProviderId="builtin" activeModelId=""
-          setActiveProviderId={vi.fn()} setActiveModelId={vi.fn()}
-          apiKeyInputs={{ gemini: "", groq: "", openai: "", anthropic: "", ollama: "", builtin: "" }}
-          handleSaveApiKey={providerCall} handleTestConnection={providerCall}
-          testingProviderId={null} testResult={null} fetchingModelsProvId={null}
-          handleFetchLiveModels={providerCall} customModelInputs={{}}
-          setCustomModelInputs={vi.fn()} handleAddCustomModel={providerCall}
-        />
+        <VoiceStudioProviderModal isOpen onClose={closeProvider} />
       </div>
       </Modal>,
     ));
     const dialogs = document.querySelectorAll<HTMLElement>('[data-shared-modal]');
     expect(dialogs).toHaveLength(2);
     const dialog = Array.from(dialogs).find((item) =>
-      item.querySelector("h3")?.textContent?.includes("ModelProviders"),
+      item.querySelector("h3")?.textContent?.includes("Model settings"),
     )!;
-    expect(dialog.textContent).toContain("ModelProviders & API Key Configuration");
+    expect(dialog.textContent).toContain("External model providers are unavailable");
     expect(dialog.parentElement).toBe(document.body);
     expect(container.contains(dialog)).toBe(false);
     expect(dialog.contains(document.activeElement)).toBe(true);
@@ -154,7 +145,6 @@ describe("popup actions and portal boundaries", () => {
     expect(closeProvider).toHaveBeenCalledOnce();
     expect(closeParent).not.toHaveBeenCalled();
     expect(document.body.style.overflow).toBe("hidden");
-    expect(providerCall).not.toHaveBeenCalled();
   });
 
   it("uses shared dismissal and focus behavior for import and capture dialogs", () => {
@@ -180,28 +170,12 @@ describe("popup actions and portal boundaries", () => {
     expect(capture).not.toHaveBeenCalled();
   });
 
-  it("keeps API keys masked and local endpoints editable when reusing connection fields", () => {
-    const testConnection = vi.fn();
-    act(() => root.render(
-      <VoiceStudioProviderModal
-        isOpen onClose={vi.fn()} activeProviderId="groq" activeModelId=""
-        setActiveProviderId={vi.fn()} setActiveModelId={vi.fn()}
-        apiKeyInputs={{ gemini: "", groq: "synthetic-key", openai: "", anthropic: "", ollama: "http://localhost:11434", builtin: "" }}
-        handleSaveApiKey={vi.fn()} handleTestConnection={testConnection}
-        testingProviderId={null} testResult={null} fetchingModelsProvId={null}
-        handleFetchLiveModels={vi.fn()} customModelInputs={{}}
-        setCustomModelInputs={vi.fn()} handleAddCustomModel={vi.fn()}
-      />,
-    ));
-    const key = document.querySelector<HTMLInputElement>('input[placeholder^="Enter Groq"]')!;
-    const endpoint = document.querySelector<HTMLInputElement>('input[placeholder="http://127.0.0.1:11434"]')!;
-    expect(key.type).toBe("password");
-    expect(key.value).toBe("synthetic-key");
-    expect(endpoint.type).toBe("text");
-    expect(endpoint.value).toBe("http://localhost:11434");
-    act(() => key.parentElement!.querySelector<HTMLButtonElement>("button")!.click());
-    act(() => endpoint.parentElement!.querySelector<HTMLButtonElement>("button")!.click());
-    expect(testConnection.mock.calls).toEqual([["groq"], ["ollama"]]);
+  it("does not offer browser credential or endpoint configuration", () => {
+    act(() => root.render(<VoiceStudioProviderModal isOpen onClose={vi.fn()} />));
+    const dialog = document.querySelector('[data-shared-modal]')!;
+    expect(dialog.querySelector("input")).toBeNull();
+    expect(dialog.textContent).toContain("Do not enter real patient or clinical information");
+    expect(dialog.textContent).toContain("Rotate any keys");
   });
 
   it("keeps the clinical scribe open when its provider settings are dismissed", () => {
@@ -212,8 +186,9 @@ describe("popup actions and portal boundaries", () => {
         patient={{ id: "synthetic", name: "Synthetic patient", initials: "SP", email: "synthetic@example.test", role: "patient" }}
       />,
     ));
+    expect(document.querySelector('[data-shared-modal]')!.textContent).toContain("Do not record, upload, or enter real patient");
     const settings = Array.from(document.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Keys & Settings"),
+      button.textContent?.includes("Model Settings"),
     )!;
     act(() => settings.focus());
     act(() => settings.click());
@@ -223,5 +198,75 @@ describe("popup actions and portal boundaries", () => {
     expect(closeScribe).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(settings);
     expect(document.body.style.overflow).toBe("hidden");
+  });
+
+  it("labels the audio demo and omits unimplemented forensic claims from the draft", async () => {
+    await act(async () => root.render(
+      <AdminVoiceStudioModal
+        isOpen onClose={vi.fn()}
+        patient={{ id: "synthetic", name: "Synthetic patient", initials: "SP", email: "synthetic@example.test", role: "patient" }}
+      />,
+    ));
+    const dialog = document.querySelector<HTMLElement>('[data-shared-modal]')!;
+    expect(dialog.textContent).toContain("does not record, transcribe, or send audio");
+    const start = Array.from(dialog.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Start Demo Timer"),
+    )!;
+    act(() => start.click());
+    expect(dialog.textContent).toContain("microphone is not used");
+    const stop = Array.from(dialog.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Stop Demo Timer"),
+    )!;
+    act(() => stop.click());
+    const sampleButton = Array.from(dialog.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Show Synthetic Sample"),
+    )!;
+    await act(async () => sampleButton.click());
+    expect(dialog.textContent).toContain("Synthetic Sample Text (not transcribed from audio)");
+    expect(dialog.textContent).toContain("Audio retention, deletion, watermarking, and integrity verification are not implemented");
+    expect(dialog.textContent).not.toContain("ARCHIVED ON DISK");
+    expect(dialog.textContent).not.toContain("Purge Recording");
+    const jsonButton = Array.from(dialog.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Classical Homeopathy JSON"),
+    )!;
+    await act(async () => jsonButton.click());
+    expect(dialog.textContent).not.toContain("forensic_audio_provenance");
+  });
+
+  it("keeps appointment cancellation open on failure and prevents duplicate submission", async () => {
+    let rejectRequest!: (error: Error) => void;
+    const cancel = vi.fn(() => new Promise<void>((_, reject) => { rejectRequest = reject; }));
+    const close = vi.fn();
+    await act(async () => root.render(
+      <AppointmentCancellationModal isOpen appointmentId="appointment-a" onClose={close} onConfirmCancel={cancel} />,
+    ));
+    const button = Array.from(document.querySelectorAll("button")).find((item) =>
+      item.textContent?.includes("Confirm Cancellation"),
+    )!;
+    act(() => { button.click(); button.click(); });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => rejectRequest(new Error("Cancellation unavailable")));
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain("Cancellation unavailable");
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain("Cancellation reasons are not currently recorded");
+    expect(close).not.toHaveBeenCalled();
+    expect(button.disabled).toBe(false);
+  });
+
+  it("closes appointment cancellation only after the request succeeds", async () => {
+    let resolveRequest!: () => void;
+    const cancel = vi.fn(() => new Promise<void>((resolve) => { resolveRequest = resolve; }));
+    const close = vi.fn();
+    await act(async () => root.render(
+      <AppointmentCancellationModal isOpen appointmentId="appointment-a" onClose={close} onConfirmCancel={cancel} />,
+    ));
+    const button = Array.from(document.querySelectorAll("button")).find((item) =>
+      item.textContent?.includes("Confirm Cancellation"),
+    )!;
+    act(() => button.click());
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => resolveRequest());
+    expect(close).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledWith("appointment-a");
   });
 });

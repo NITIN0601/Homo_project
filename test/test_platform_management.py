@@ -1,12 +1,17 @@
 """
-Test Super Admin RBAC, Dynamic Hospital/Doctor Creation, Invite Workflow, and Mock/Real Toggle.
+Test Super Admin RBAC, Dynamic Hospital/Doctor Creation, and Invite Workflow.
 """
 
 import unittest
+import uuid
 
+from core.config import settings
 from fastapi.testclient import TestClient
 from main import app
-from services.auth_service import generate_local_jwt
+from services.auth_service import ACCOUNTS_FILE, INVITES_FILE, generate_local_jwt
+from services.data_store import load_json, save_json
+from services.doctor_service import DOCTORS_FILE
+from services.hospital_service import HOSPITALS_FILE
 
 client = TestClient(app)
 
@@ -14,11 +19,6 @@ client = TestClient(app)
 class TestSuperAdminAndPlatformMgmt(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from services.auth_service import ACCOUNTS_FILE, INVITES_FILE
-        from services.data_store import load_json
-        from services.doctor_service import DOCTORS_FILE
-        from services.hospital_service import HOSPITALS_FILE
-
         cls._orig_hospitals = load_json(HOSPITALS_FILE, default=[])
         cls._orig_doctors = load_json(DOCTORS_FILE, default=[])
         cls._orig_accounts = load_json(ACCOUNTS_FILE, default={})
@@ -36,11 +36,6 @@ class TestSuperAdminAndPlatformMgmt(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        from services.auth_service import ACCOUNTS_FILE, INVITES_FILE
-        from services.data_store import save_json
-        from services.doctor_service import DOCTORS_FILE
-        from services.hospital_service import HOSPITALS_FILE
-
         save_json(HOSPITALS_FILE, cls._orig_hospitals)
         save_json(DOCTORS_FILE, cls._orig_doctors)
         save_json(ACCOUNTS_FILE, cls._orig_accounts)
@@ -62,7 +57,6 @@ class TestSuperAdminAndPlatformMgmt(unittest.TestCase):
 
     def test_super_admin_can_create_hospital(self):
         """Super Admin can register a new hospital tenant."""
-        import uuid
         h_id = f"test-med-{uuid.uuid4().hex[:6]}"
         payload = {
             "id": h_id,
@@ -119,7 +113,6 @@ class TestSuperAdminAndPlatformMgmt(unittest.TestCase):
 
     def test_generate_and_accept_invite(self):
         """Admin generates onboarding invite, user accepts with password."""
-        import uuid
         unique_email = f"alice.invited.{uuid.uuid4().hex[:6]}@example.com"
         invite_res = client.post(
             "/api/v1/auth/invite",
@@ -147,19 +140,19 @@ class TestSuperAdminAndPlatformMgmt(unittest.TestCase):
         self.assertEqual(accept_data["profile"]["email"], unique_email)
         self.assertIn("token", accept_data)
 
-    def test_dev_mode_toggle(self):
-        """Super Admin can toggle Mock Dev Mode."""
+    def test_dev_mode_toggle_is_not_available(self):
+        """Data mode is configured at startup, not changed through an API."""
+        initial_mode = settings.USE_MOCK_DATA
         res = client.post(
             "/api/v1/platform/toggle-dev-mode",
-            json={"use_mock_data": True},
+            json={"use_mock_data": not initial_mode},
             headers={"Authorization": f"Bearer {self.super_admin_token}"},
         )
-        self.assertEqual(res.status_code, 200)
-        self.assertTrue(res.json()["use_mock_data"])
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(settings.USE_MOCK_DATA, initial_mode)
 
     def test_scaling_quotas_and_hospital_scoping(self):
         """Verify 5 super admin quota, hospital association, and customer registration."""
-        import uuid
         test_h = f"hosp-{uuid.uuid4().hex[:6]}"
         # Register patient associated with test_h
         patient_email = f"cust.{uuid.uuid4().hex[:6]}@domain.org"

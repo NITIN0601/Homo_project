@@ -54,7 +54,7 @@ export const PayConsultationModal: React.FC<PayConsultationModalProps> = ({
 
   const handlePayInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingInvoice || !USE_MOCK_DATA) return;
+    if (!payingInvoice || !USE_MOCK_DATA || displayCurrency !== "INR") return;
     setIsProcessingPayment(true);
     setPaymentError(null);
 
@@ -126,7 +126,7 @@ export const PayConsultationModal: React.FC<PayConsultationModalProps> = ({
               type="submit"
               form="patient-settle-fee-form"
               variant="primary"
-              disabled={!USE_MOCK_DATA}
+              disabled={!USE_MOCK_DATA || displayCurrency !== "INR"}
               isLoading={isProcessingPayment}
               className="bg-amber-500 hover:bg-amber-400 text-stone-950 font-black"
             >
@@ -137,8 +137,8 @@ export const PayConsultationModal: React.FC<PayConsultationModalProps> = ({
         ) : undefined
       }
     >
-      {payingInvoice && !USE_MOCK_DATA ? (
-        <div role="alert" className="p-6">Online payment is unavailable until server-side payment verification is configured.</div>
+      {payingInvoice && (!USE_MOCK_DATA || displayCurrency !== "INR") ? (
+        <div role="alert" className="p-6">Online payment is unavailable for this invoice until a compatible payment provider and server-side verification are configured.</div>
       ) : payingInvoice && (
         <div className="flex flex-col">
           {/* Bill Summary Banner */}

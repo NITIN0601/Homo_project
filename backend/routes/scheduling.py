@@ -1,7 +1,7 @@
 """
 Scheduling & Calendar Route Handlers.
 Handles appointment booking, slot locking, Google Calendar synchronization,
-Indian public holidays feed, and doctor blocked dates.
+configured public holidays feed, and doctor blocked dates.
 """
 
 import hashlib
@@ -14,6 +14,7 @@ from uuid import uuid4
 from core.config import settings
 from core.security import get_current_user_optional, require_permission, scope_items_to_patient_or_admin
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from holiday_utils import build_google_holidays_feed, resolve_hospital_holiday_calendar
 from schemas.scheduling import (
     AppointmentStatusUpdate,
     AppointmentDoctorAssignment,
@@ -26,9 +27,9 @@ from schemas.scheduling import (
     BlockNoticeUpdate,
 )
 from services.calendar_service import (
-    GOOGLE_CALENDAR_ID,
-    fetch_google_calendar_indian_holidays,
+    fetch_google_calendar_holidays,
     filter_holidays_by_month,
+    get_holiday_file_path,
 )
 from services.continuity_service import resolve_patient_doctor_continuity
 from services.data_store import (
@@ -218,60 +219,85 @@ async def detect_client_geo(request: Request):
     }
 
 
-@router.get("/calendar/holidays", summary="Fetch Indian holidays from Google Calendar ICS")
-async def list_holidays_endpoint(
-    year: int = Query(default=2026, ge=2024, le=2030),
-    month: int | None = Query(default=None, ge=1, le=12),
-    force: bool = Query(default=False, description="Force re-fetch from Google Calendar feed and persist to disk"),
-):
+def _holiday_calendar_for_request(request: Request, user: dict | None = None) -> dict[str, str]:
     try:
-        holidays = await fetch_google_calendar_indian_holidays(year=year, force_refresh=force)
+        hospital = hospital_service.resolve_hospital(headers=dict(request.headers))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if user and user.get("role") != "super_admin" and (user.get("hospital_id") or "").strip().lower() != hospital["id"]:
+        raise HTTPException(status_code=403, detail="User is not assigned to this hospital.")
+    calendar = resolve_hospital_holiday_calendar(hospital)
+    if calendar is None:
+        raise HTTPException(status_code=409, detail="This clinic has no holiday calendar configured. Contact the administrator.")
+    return calendar
+
+
+@router.get("/calendar/holidays", summary="Fetch the clinic's configured public holidays")
+async def list_holidays_endpoint(
+    request: Request,
+    year: int | None = Query(default=None, ge=2024, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
+):
+    year = year or datetime.now(timezone.utc).year
+    calendar = _holiday_calendar_for_request(request)
+    try:
+        holidays = await fetch_google_calendar_holidays(
+            year, calendar["countryId"], calendar["languageCode"]
+        )
         if month:
             holidays = filter_holidays_by_month(holidays, month)
         return {
-            "calendar_id": GOOGLE_CALENDAR_ID,
+            "calendar_id": build_google_holidays_feed(calendar["countryId"], calendar["languageCode"])[0],
             "year": year,
             "month": month,
             "count": len(holidays),
             "holidays": holidays,
         }
-    except Exception as exc:
+    except (RuntimeError, OSError) as exc:
+        logger.warning("Failed to fetch public holidays: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to fetch public calendar feed: {exc}",
-        )
+            detail="Failed to fetch the public holiday calendar.",
+        ) from exc
 
 
 @router.post(
     "/calendar/holidays/sync",
-    summary="Sync Indian holidays from Google Calendar and save to persistent storage (1st Jan Yearly Sync)",
+    summary="Sync configured public holidays from Google Calendar to persistent storage",
 )
 async def sync_holidays_endpoint(
-    year: int = Query(default=2026, ge=2024, le=2030),
-    force: bool = Query(default=True),
+    request: Request,
+    year: int | None = Query(default=None, ge=2024, le=2100),
+    user: dict = Depends(require_permission("appointments.manage", allow_super_admin=True)),
 ):
+    year = year or datetime.now(timezone.utc).year
+    calendar = _holiday_calendar_for_request(request, user)
     try:
-        holidays = await fetch_google_calendar_indian_holidays(year=year, force_refresh=force)
+        holidays = await fetch_google_calendar_holidays(
+            year, calendar["countryId"], calendar["languageCode"], force_refresh=True
+        )
         return {
             "status": "success",
-            "message": f"Successfully synced and persisted {len(holidays)} Indian holidays for {year} to local disk storage.",
+            "message": f"Successfully synced and persisted {len(holidays)} public holidays for {year} to local disk storage.",
             "year": year,
             "count": len(holidays),
-            "storage_file": f"holidays_{year}.json",
-            "calendar_id": GOOGLE_CALENDAR_ID,
+            "storage_file": get_holiday_file_path(year, calendar["countryId"], calendar["languageCode"]).name,
+            "calendar_id": build_google_holidays_feed(calendar["countryId"], calendar["languageCode"])[0],
         }
-    except Exception as exc:
+    except (RuntimeError, OSError) as exc:
+        logger.warning("Holiday sync failed: %s", exc)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Holiday sync failed: {exc}",
-        )
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Holiday sync failed.",
+        ) from exc
 
 
-@router.get("/calendar/check-date", summary="Check if a specific date is an Indian holiday")
-async def check_holiday_date_endpoint(date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$", examples=["2026-11-08"])):
+@router.get("/calendar/check-date", summary="Check if a specific date is a public holiday")
+async def check_holiday_date_endpoint(request: Request, date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$", examples=["2026-11-08"])):
+    calendar = _holiday_calendar_for_request(request)
     try:
         year = int(date.split("-")[0])
-        holidays = await fetch_google_calendar_indian_holidays(year=year)
+        holidays = await fetch_google_calendar_holidays(year, calendar["countryId"], calendar["languageCode"])
         matching = [h for h in holidays if h.get("date") == date]
         is_holiday = len(matching) > 0
         return {
@@ -279,11 +305,12 @@ async def check_holiday_date_endpoint(date: str = Query(..., pattern=r"^\d{4}-\d
             "is_holiday": is_holiday,
             "holiday": matching[0] if is_holiday else None,
         }
-    except Exception as exc:
+    except (RuntimeError, OSError) as exc:
+        logger.warning("Holiday date check failed: %s", exc)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Calendar check failed: {exc}",
-        )
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Holiday date check failed.",
+        ) from exc
 
 
 @router.post("/book-appointment", status_code=status.HTTP_201_CREATED, summary="Book an appointment slot")
@@ -504,7 +531,6 @@ async def get_continuity_preference_endpoint(
 
 @router.get("/appointments", summary="List all booked appointments")
 async def list_appointments_endpoint(
-    request: Request,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     status_filter: str | None = Query(None, alias="status"),
@@ -519,12 +545,10 @@ async def list_appointments_endpoint(
         except Exception as exc:
             logger.debug(f"Local appointment cache mirror notice: {exc}")
 
-    hospital_id = getattr(request.state, "hospital_id", None)
     scoped = scope_items_to_patient_or_admin(
         all_apts,
         user,
         id_fields=("patientId", "patientEmail", "user_email"),
-        hospital_id=hospital_id,
         required_permission="appointments.read",
     )
     if status_filter:
@@ -609,6 +633,11 @@ async def update_appointment_status_endpoint(
     payload: AppointmentStatusUpdate,
     user: dict[str, Any] = Depends(require_permission("appointments.manage", allow_super_admin=True)),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(
+            status_code=503,
+            detail="Appointment status changes require durable, tenant-scoped scheduling storage.",
+        )
     new_status = payload.status
     with _booking_lock:
         appointment = next((a for a in get_all_appointments(use_cache=False) if a["id"] == appointment_id), None)

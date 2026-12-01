@@ -12,13 +12,9 @@ import {
   getPatientVisibleCaseRecord,
   runVoiceStudioEvaluationHarness,
   type StructuredConsultationDraft,
-  type VoiceStudioTranscriptionResult,
   type VoiceStudioBenchmarkReport,
 } from "../../api/voiceStudio";
-import {
-  modelProviderManager,
-  type LLMProviderId,
-} from "../../api/modelProviders";
+import { modelProviderManager } from "../../api/modelProviders";
 
 import VoiceStudioRecordStep from "./VoiceStudioRecordStep";
 import VoiceStudioProcessingStep from "./VoiceStudioProcessingStep";
@@ -87,15 +83,9 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
 
-  const [retainAudioOnSystem, setRetainAudioOnSystem] = useState<boolean>(true);
-  const [audioChecksumSha256, setAudioChecksumSha256] = useState<string>("");
-  const [audioDurationSec, setAudioDurationSec] = useState<number>(0);
-  const [audioIsPurged, setAudioIsPurged] = useState<boolean>(false);
-
   const [draft, setDraft] = useState<StructuredConsultationDraft | null>(null);
   const [detectedLang, setDetectedLang] = useState<string>(VOICE_STUDIO.DEFAULT_LANGUAGE);
   const [detectedLangLabel, setDetectedLangLabel] = useState<string>("");
-  const [evalTelemetry, setEvalTelemetry] = useState<VoiceStudioTranscriptionResult["telemetry"] | null>(null);
 
   const [editDiagnosis, setEditDiagnosis] = useState("");
   const [editRemedies, setEditRemedies] = useState<HomeopathicRemedySuggestion[]>([]);
@@ -120,110 +110,35 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
   const [showHarnessDrawer, setShowHarnessDrawer] = useState(false);
 
   const [showProviderModal, setShowProviderModal] = useState(false);
-  const [activeProviderId, setActiveProviderId] = useState<LLMProviderId>(
-    () => modelProviderManager.getActiveProviderId()
-  );
-  const [activeModelId, setActiveModelId] = useState<string>(
-    () => modelProviderManager.getActiveModelId(modelProviderManager.getActiveProviderId())
-  );
-  const [apiKeyInputs, setApiKeyInputs] = useState<Record<LLMProviderId, string>>(() => {
-    const map = {} as Record<LLMProviderId, string>;
-    (["groq", "gemini", "openai", "ollama", "builtin"] as LLMProviderId[]).forEach((p) => {
-      map[p] = modelProviderManager.getApiKey(p);
-    });
-    return map;
-  });
-  const [testingProviderId, setTestingProviderId] = useState<LLMProviderId | null>(null);
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [fetchingModelsProvId, setFetchingModelsProvId] = useState<LLMProviderId | null>(null);
-  const [customModelInputs, setCustomModelInputs] = useState<Record<string, string>>({});
+  const activeModelId = modelProviderManager.getActiveModelId();
 
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isExplicitMode = selectedLanguage !== "auto";
 
-  const handleSaveApiKey = (providerId: LLMProviderId, key: string) => {
-    setApiKeyInputs((prev) => ({ ...prev, [providerId]: key }));
-    modelProviderManager.setApiKey(providerId, key);
-  };
-
-  const handleTestConnection = async (providerId: LLMProviderId) => {
-    setTestingProviderId(providerId);
-    setTestResult(null);
-    try {
-      const res = await modelProviderManager.testProviderConnection(providerId);
-      setTestResult(res);
-    } catch (err: any) {
-      setTestResult({ ok: false, message: err?.message || "Connection failed" });
-    } finally {
-      setTestingProviderId(null);
-    }
-  };
-
-  const handleFetchLiveModels = async (providerId: LLMProviderId) => {
-    setFetchingModelsProvId(providerId);
-    try {
-      const models = await modelProviderManager.fetchLiveModelsForProvider(providerId);
-      toast.success(`✓ Discovered ${models.length} live models from ${providerId.toUpperCase()} API!`);
-    } catch (err: any) {
-      toast.error(`Could not fetch live models: ${err?.message || "Check API Key"}`);
-    } finally {
-      setFetchingModelsProvId(null);
-    }
-  };
-
-  const handleAddCustomModel = (providerId: LLMProviderId) => {
-    const val = (customModelInputs[providerId] || "").trim();
-    if (!val) return;
-    modelProviderManager.addCustomModelToProvider(providerId, val);
-    setActiveModelId(val);
-    setCustomModelInputs((prev) => ({ ...prev, [providerId]: "" }));
-    toast.success(`✓ Registered and selected model: ${val}`);
-  };
-
-  const computeSha256 = async (blob: Blob): Promise<string> => {
-    try {
-      const buffer = await blob.arrayBuffer();
-      const hashBuffer = await crypto.subtle.digest("SHA-256", buffer);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-    } catch {
-      return `local-sha256-${Date.now().toString(16)}`;
-    }
-  };
-
   const startRecording = () => {
     setIsRecording(true);
     setRecordingSeconds(0);
     setAudioBlob(null);
     setUploadedFileName(null);
-    setAudioIsPurged(false);
     timerRef.current = window.setInterval(() => {
       setRecordingSeconds((s) => s + 1);
     }, 1000);
   };
 
-  const stopRecording = async () => {
+  const stopRecording = () => {
     setIsRecording(false);
     if (timerRef.current) clearInterval(timerRef.current);
     const mockBlob = new Blob([new Uint8Array([0, 1, 2, 3, 4, 5])], { type: "audio/webm" });
     setAudioBlob(mockBlob);
-    setAudioDurationSec(recordingSeconds);
-    const checksum = await computeSha256(mockBlob);
-    setAudioChecksumSha256(checksum);
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       setUploadedFileName(file.name);
       setAudioBlob(file);
-      const durationEst = Math.max(15, Math.min(600, Math.round(file.size / 16000)));
-      setAudioDurationSec(durationEst);
-      setAudioIsPurged(false);
-      const checksum = await computeSha256(file);
-      setAudioChecksumSha256(checksum);
     }
   };
 
@@ -250,7 +165,6 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
       setDraft(structuredDraft);
       setDetectedLang(transcriptionResult.language);
       setDetectedLangLabel(transcriptionResult.detectedLanguageLabel);
-      setEvalTelemetry(transcriptionResult.telemetry || null);
 
       setEditDiagnosis(structuredDraft.chiefDiagnosis);
       const initialRemedies: HomeopathicRemedySuggestion[] =
@@ -301,14 +215,6 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
         share_miasm: shareMiasm,
         share_conversation_summary: shareClinicalNotes,
       },
-      forensic_audio_provenance: {
-        retained_on_local_hospital_system: retainAudioOnSystem && !audioIsPurged,
-        sha256_checksum: audioChecksumSha256 || undefined,
-        audio_duration_seconds: audioDurationSec,
-        is_permanently_purged: audioIsPurged,
-        watermark_standard: "ABDM-M3-HEALTHCARE-AUDIT",
-        recorded_at: base.metadata?.visiting_date || new Date().toISOString().split("T")[0],
-      },
     };
   }, [
     draft,
@@ -322,10 +228,6 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
     shareMentalState,
     shareMiasm,
     shareClinicalNotes,
-    retainAudioOnSystem,
-    audioIsPurged,
-    audioChecksumSha256,
-    audioDurationSec,
   ]);
 
   const patientFilteredRecord = useMemo(() => {
@@ -409,7 +311,7 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="VoiceStudio AI Clinical Scribe"
-      subtitle="Doctor dictation into Classical Homeopathy schema with privacy guards"
+      subtitle="Synthetic demonstration only; real-data processing is unavailable"
       size="xl"
       headerActions={
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -431,7 +333,7 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
 
             <span className="text-[10px] text-stone-500 font-bold">LLM Engine:</span>
             <span className="text-[10px] bg-purple-50 text-purple-900 border border-purple-200 px-2 py-0.5 rounded-lg font-mono font-bold flex flex-wrap items-center gap-1 break-all">
-              <span>🧠</span> {modelProviderManager.getProvider(activeProviderId)?.name} ({activeModelId})
+              <span>🧠</span> {modelProviderManager.getProvider().name} ({activeModelId})
             </span>
             <button
               onClick={handleRunEvaluationHarness}
@@ -443,7 +345,7 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
               onClick={() => setShowProviderModal(true)}
               className="text-[10px] text-stone-700 font-bold px-2 py-1 rounded-lg bg-white border border-stone-200 hover:bg-stone-100 transition-colors cursor-pointer flex items-center gap-1"
             >
-              <span>⚙️</span> Keys &amp; Settings
+              <span>⚙️</span> Model Settings
             </button>
         </div>
       }
@@ -461,6 +363,10 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
 
         {/* Content Body */}
         <div className="space-y-6 text-stone-800">
+          <div role="note" className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs font-semibold text-amber-900">
+            Synthetic demo only. Do not record, upload, or enter real patient or clinical information.
+            This demo does not record, transcribe, or send audio. The separate evaluation harness may contact the configured VoiceStudio service.
+          </div>
           {step === "record" && (
             <VoiceStudioRecordStep
               isExplicitMode={isExplicitMode}
@@ -482,15 +388,12 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
           {step === "processing" && (
             <VoiceStudioProcessingStep
               selectedLanguage={selectedLanguage}
-              activeProviderId={activeProviderId}
-              activeModelId={activeModelId}
             />
           )}
 
           {step === "review" && draft && (
             <VoiceStudioReviewStep
               draft={draft}
-              evalTelemetry={evalTelemetry}
               detectedLang={detectedLang}
               detectedLangLabel={detectedLangLabel}
               reviewTab={reviewTab}
@@ -507,12 +410,6 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
               setEditAdvice={setEditAdvice}
               editDoctorNotes={editDoctorNotes}
               setEditDoctorNotes={setEditDoctorNotes}
-              retainAudioOnSystem={retainAudioOnSystem}
-              setRetainAudioOnSystem={setRetainAudioOnSystem}
-              audioIsPurged={audioIsPurged}
-              setAudioIsPurged={setAudioIsPurged}
-              audioDurationSec={audioDurationSec}
-              audioChecksumSha256={audioChecksumSha256}
               syncedCaseRecord={syncedCaseRecord}
               patientFilteredRecord={patientFilteredRecord}
               currentPatient={currentPatient}
@@ -554,24 +451,9 @@ export const AdminVoiceStudioModal: React.FC<AdminVoiceStudioModalProps> = ({
         </div>
 
     </Modal>
-        {/* Provider Keys & Config Modal */}
         <VoiceStudioProviderModal
           isOpen={showProviderModal}
           onClose={() => setShowProviderModal(false)}
-          activeProviderId={activeProviderId}
-          setActiveProviderId={setActiveProviderId}
-          activeModelId={activeModelId}
-          setActiveModelId={setActiveModelId}
-          apiKeyInputs={apiKeyInputs}
-          handleSaveApiKey={handleSaveApiKey}
-          handleTestConnection={handleTestConnection}
-          testingProviderId={testingProviderId}
-          testResult={testResult}
-          fetchingModelsProvId={fetchingModelsProvId}
-          handleFetchLiveModels={handleFetchLiveModels}
-          customModelInputs={customModelInputs}
-          setCustomModelInputs={setCustomModelInputs}
-          handleAddCustomModel={handleAddCustomModel}
         />
     </>
   );

@@ -19,6 +19,7 @@ import { useIdleTimer } from "../domains/iam-auth/hooks/useIdleTimer";
 import { broadcastSessionEvent } from "../core/security/sessionSync";
 import { RootErrorBoundary } from "./error/RootErrorBoundary";
 import { AssignedPartnerGate } from "./AssignedPartnerGate";
+import { UpdateNotice } from "./layout/UpdateNotice";
 
 export const AppShell: React.FC = () => {
   const { authUser, logout } = useAuth();
@@ -112,9 +113,12 @@ export const AppShell: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <AppProviders>
-      <AssignedPartnerGate><AppShell /></AssignedPartnerGate>
-    </AppProviders>
+    <>
+      <UpdateNotice />
+      <AppProviders>
+        <AssignedPartnerGate><AppShell /></AssignedPartnerGate>
+      </AppProviders>
+    </>
   );
 };
 

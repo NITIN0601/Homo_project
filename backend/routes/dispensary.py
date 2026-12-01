@@ -15,12 +15,32 @@ from services.data_store import (
     update_inventory_item,
 )
 from services.supabase_service import (
+    PartnerInventoryUnprovisioned,
+    PartnerInventoryUnavailable,
     fetch_inventory_from_supabase,
+    fetch_partner_inventory,
     sync_inventory_to_supabase,
     update_inventory_item_in_supabase,
 )
 
 router = APIRouter(tags=["Dispensary & Inventory"])
+
+
+@router.get("/hospitals/{hospital_id}/inventory", summary="Get partner inventory")
+async def get_partner_inventory(
+    hospital_id: str,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict[str, Any] = Depends(require_permission("inventory.read", allow_super_admin=True)),
+):
+    if user.get("role") != "super_admin" and user.get("hospital_id") != hospital_id:
+        raise HTTPException(status_code=403, detail="Inventory is outside the assigned partner.")
+    try:
+        return await fetch_partner_inventory(hospital_id, limit, offset)
+    except PartnerInventoryUnprovisioned as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except PartnerInventoryUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Partner inventory is unavailable.") from exc
 
 
 def _assert_inventory_tenant(item: dict[str, Any], user: dict[str, Any]) -> None:
@@ -39,6 +59,8 @@ async def get_inventory_endpoint(
     offset: int = Query(0, ge=0),
     user: dict[str, Any] | None = Depends(get_current_user_optional),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Use the partner inventory endpoint.")
     if user and user.get("role") == "staff":
         permissions = user.get("permissions")
         if not isinstance(permissions, list) or "inventory.read" not in permissions:
@@ -63,6 +85,8 @@ async def update_inventory_endpoint(
     payload: UpdateInventoryItemRequest,
     user: dict[str, Any] = Depends(require_permission("inventory.manage", allow_super_admin=True)),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Partner inventory updates are not configured.")
     data = payload.model_dump(exclude_none=True)
     inventory = await fetch_inventory_from_supabase()
     if not inventory:
@@ -84,6 +108,8 @@ async def restock_inventory_endpoint(
     req: RestockRequest | None = None,
     user: dict[str, Any] = Depends(require_permission("inventory.manage", allow_super_admin=True)),
 ):
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="Partner inventory updates are not configured.")
     inventory = await fetch_inventory_from_supabase()
     if not inventory:
         inventory = get_all_inventory()

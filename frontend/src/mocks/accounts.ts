@@ -1,5 +1,6 @@
 import type { UserProfile } from "@core/types";
 import { HOSPITAL, DEMO_CREDENTIALS, DOCTOR, USE_MOCK_DATA } from "../core/config";
+import { AGASTYA_TENANT } from "../core/config/tenants/agastya";
 
 // Enterprise Security Guard (OWASP A07 / Defense in Depth):
 // In production non-mock mode, redact hardcoded passwords so mock secrets are never bundled or exposed in client memory.
@@ -41,14 +42,76 @@ export const MOCK_ACCOUNTS: Record<string, { password: string; profile: UserProf
       },
     },
   },
-  [DEMO_CREDENTIALS.ADMIN.email]: {
-    password: getGuardedPassword(DEMO_CREDENTIALS.ADMIN.password),
+  [DOCTOR.EMAIL]: {
+    password: getGuardedPassword("admin123"),
     profile: {
       id:       "usr-admin-001",
       name:     HOSPITAL.DOCTOR_NAME,
       initials: "BK",
       email:    HOSPITAL.DOCTOR_EMAIL,
       role:     "admin",
+      hospital_id: AGASTYA_TENANT.id,
+      phone:    HOSPITAL.PHONE_DISPLAY,
+      address: {
+        street:  HOSPITAL.ADDRESS.STREET,
+        city:    HOSPITAL.ADDRESS.CITY,
+        state:   HOSPITAL.ADDRESS.STATE,
+        pincode: HOSPITAL.ADDRESS.PINCODE,
+      },
+      savedUpiId: DOCTOR.UPI_ID,
+      savedCards: [
+        {
+          id: "card-admin-1",
+          cardHolder: HOSPITAL.DOCTOR_NAME,
+          cardNumber: "**** **** **** 9911",
+          brand: "Visa",
+          expiry: "09/29",
+          isDefault: true,
+        },
+      ],
+    },
+  },
+  "john@example.com": {
+    password: getGuardedPassword("patient123"),
+    profile: {
+      id:       "usr-001",
+      name:     "John Doe",
+      firstName: "John",
+      middleName: "",
+      lastName:  "Doe",
+      initials: "JD",
+      email:    "john@example.com",
+      role:     "patient",
+      hospital_id: AGASTYA_TENANT.id,
+      phone:    "+1 555-0155",
+      address: {
+        street: "42 Park Avenue",
+        city: "Metropolis",
+        state: "State",
+        pincode: "10001",
+      },
+      savedUpiId: "john.doe@okicici",
+      savedCards: [
+        {
+          id: "card-jd-1",
+          cardHolder: "John Doe",
+          cardNumber: "**** **** **** 4242",
+          brand: "Visa",
+          expiry: "12/28",
+          isDefault: true,
+        },
+      ],
+    },
+  },
+  [DEMO_CREDENTIALS.ADMIN.email]: {
+    password: getGuardedPassword(DEMO_CREDENTIALS.ADMIN.password),
+    profile: {
+      id:       "usr-admin-001",
+      name:     HOSPITAL.DOCTOR_NAME,
+      initials: "BK",
+      email:    DEMO_CREDENTIALS.ADMIN.email,
+      role:     "admin",
+      hospital_id: AGASTYA_TENANT.id,
       phone:    HOSPITAL.PHONE_DISPLAY,
       address: {
         street:  HOSPITAL.ADDRESS.STREET,
@@ -80,65 +143,7 @@ export const MOCK_ACCOUNTS: Record<string, { password: string; profile: UserProf
       initials: "JD",
       email:    DEMO_CREDENTIALS.PATIENT.email,
       role:     "patient",
-      phone:    "+1 555-0155",
-      address: {
-        street: "42 Park Avenue",
-        city: "Metropolis",
-        state: "State",
-        pincode: "10001",
-      },
-      savedUpiId: "john.doe@okicici",
-      savedCards: [
-        {
-          id: "card-jd-1",
-          cardHolder: "John Doe",
-          cardNumber: "**** **** **** 4242",
-          brand: "Visa",
-          expiry: "12/28",
-          isDefault: true,
-        },
-      ],
-    },
-  },
-  "admin@agastyahomoeo.com": {
-    password: getGuardedPassword("admin123"),
-    profile: {
-      id:       "usr-admin-001",
-      name:     HOSPITAL.DOCTOR_NAME,
-      initials: "BK",
-      email:    HOSPITAL.DOCTOR_EMAIL,
-      role:     "admin",
-      phone:    HOSPITAL.PHONE_DISPLAY,
-      address: {
-        street:  HOSPITAL.ADDRESS.STREET,
-        city:    HOSPITAL.ADDRESS.CITY,
-        state:   HOSPITAL.ADDRESS.STATE,
-        pincode: HOSPITAL.ADDRESS.PINCODE,
-      },
-      savedUpiId: DOCTOR.UPI_ID,
-      savedCards: [
-        {
-          id: "card-admin-1",
-          cardHolder: HOSPITAL.DOCTOR_NAME,
-          cardNumber: "**** **** **** 9911",
-          brand: "Visa",
-          expiry: "09/29",
-          isDefault: true,
-        },
-      ],
-    },
-  },
-  "john@agastyahomoeo.com": {
-    password: getGuardedPassword("patient123"),
-    profile: {
-      id:       "usr-001",
-      name:     "John Doe",
-      firstName: "John",
-      middleName: "",
-      lastName:  "Doe",
-      initials: "JD",
-      email:    "john@agastyahomoeo.com",
-      role:     "patient",
+      hospital_id: AGASTYA_TENANT.id,
       phone:    "+91 98123 45678",
       address: {
         street: "42 Park Avenue, Koramangala 4th Block",
@@ -166,7 +171,7 @@ export const MOCK_ACCOUNTS: Record<string, { password: string; profile: UserProf
       ],
     },
   },
-  [DEMO_CREDENTIALS.PATIENT2.email]: {
+  "priya@example.com": {
     password: getGuardedPassword("priya2026"),
     profile: {
       id:       "usr-002",
@@ -175,8 +180,9 @@ export const MOCK_ACCOUNTS: Record<string, { password: string; profile: UserProf
       middleName: "",
       lastName:  "Sharma",
       initials: "PS",
-      email:    DEMO_CREDENTIALS.PATIENT2.email,
+      email:    "priya@example.com",
       role:     "patient",
+      hospital_id: AGASTYA_TENANT.id,
       phone:    "+91 99887 76655",
       address: {
         street: "12 Greenway Heights, Connaught Place",
@@ -197,8 +203,8 @@ export const MOCK_ACCOUNTS: Record<string, { password: string; profile: UserProf
       ],
     },
   },
-  "priya@agastyahomoeo.com": {
-    password: getGuardedPassword("priya2026"),
+  [DEMO_CREDENTIALS.PATIENT2.email]: {
+    password: getGuardedPassword(DEMO_CREDENTIALS.PATIENT2.password),
     profile: {
       id:       "usr-002",
       name:     "Priya Sharma",
@@ -206,8 +212,9 @@ export const MOCK_ACCOUNTS: Record<string, { password: string; profile: UserProf
       middleName: "",
       lastName:  "Sharma",
       initials: "PS",
-      email:    "priya@agastyahomoeo.com",
+      email:    DEMO_CREDENTIALS.PATIENT2.email,
       role:     "patient",
+      hospital_id: AGASTYA_TENANT.id,
       phone:    "+91 99887 76655",
       address: {
         street: "12 Greenway Heights, Connaught Place",

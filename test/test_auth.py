@@ -11,12 +11,12 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from core.security import verify_access_token
 from services.auth_service import (
     authenticate_user,
     generate_local_jwt,
     hash_password,
     validate_email,
-    verify_local_jwt,
     verify_password,
 )
 
@@ -48,7 +48,7 @@ class TestAuthModule(unittest.TestCase):
         token = generate_local_jwt(profile)
         self.assertIsInstance(token, str)
 
-        decoded = verify_local_jwt(token)
+        decoded = verify_access_token(token)
         self.assertIsNotNone(decoded)
         self.assertEqual(decoded.get("email"), "doctor@agastyahomoeo.com")
         self.assertEqual(decoded.get("role"), "admin")

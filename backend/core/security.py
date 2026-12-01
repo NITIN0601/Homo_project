@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -94,8 +95,6 @@ def hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
     if not re.search(r"[A-Za-z]", password) or not re.search(r"[0-9!@#$%^&*(),.?\":{}|<>]", password):
         raise ValueError("Password must contain at least one letter and at least one number or symbol.")
     if salt is None:
-        import os
-
         salt = os.urandom(16).hex()
     pwd_bytes = password.encode("utf-8")
     salt_bytes = salt.encode("utf-8")
@@ -170,7 +169,7 @@ def verify_access_token(token: str) -> dict[str, Any] | None:
         jti = payload.get("jti")
         if not isinstance(jti, str) or not jti:
             return None
-        if is_token_revoked(jti):
+        if settings.USE_MOCK_DATA and is_token_revoked(jti):
             logger.warning(f"Rejected revoked access token JTI {jti}")
             return None
 
@@ -191,10 +190,47 @@ async def get_current_user_optional(authorization: str | None = Header(None)) ->
     if not authorization:
         return None
     if not authorization.startswith("Bearer "):
+        if not settings.USE_MOCK_DATA:
+            raise HTTPException(status_code=401, detail="Invalid Authorization header.")
         return None
     token = authorization.split("Bearer ", 1)[1].strip()
     user = verify_access_token(token)
-    return None if user and user.get("mfa_pending") else user
+    if not user or user.get("mfa_pending"):
+        if not settings.USE_MOCK_DATA:
+            raise HTTPException(status_code=401, detail="Invalid or expired access token.")
+        return None
+    return await _resolve_current_identity(user)
+
+
+async def _resolve_current_identity(payload: dict[str, Any]) -> dict[str, Any]:
+    if settings.USE_MOCK_DATA:
+        return payload
+    await ensure_token_active(payload)
+    # Team authentication issues tokens through this module, so this import must be lazy.
+    from services.team_service import TeamServiceError, resolve_session_identity
+
+    try:
+        return await resolve_session_identity({**payload, "sid": payload.get("sid", payload["jti"])})
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Account or partner membership is unavailable.") from exc
+    except TeamServiceError as exc:
+        logger.error("Unable to verify current account and partner membership.")
+        raise HTTPException(status_code=503, detail="Authentication storage is unavailable.") from exc
+
+
+async def ensure_token_active(payload: dict[str, Any]) -> None:
+    if settings.USE_MOCK_DATA:
+        return
+    from services.team_service import TeamServiceError, is_session_token_revoked
+
+    try:
+        if await is_session_token_revoked(payload):
+            raise HTTPException(status_code=401, detail="Session has been revoked.")
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Invalid session identifier.") from exc
+    except TeamServiceError as exc:
+        logger.error("Unable to verify session revocation.")
+        raise HTTPException(status_code=503, detail="Authentication storage is unavailable.") from exc
 
 
 async def get_current_user(authorization: str | None = Header(None)) -> dict[str, Any]:
@@ -212,7 +248,7 @@ async def get_current_user(authorization: str | None = Header(None)) -> dict[str
             detail="Invalid or expired access token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return payload
+    return await _resolve_current_identity(payload)
 
 
 async def require_admin_role(authorization: str | None = Header(None)) -> dict[str, Any]:
@@ -224,6 +260,21 @@ async def require_admin_role(authorization: str | None = Header(None)) -> dict[s
             detail="Administrative privileges required for this resource.",
         )
     return user
+
+
+def require_admin_hospital_scope(user: dict[str, Any], hospital_id: str | None) -> None:
+    if not isinstance(hospital_id, str) or not hospital_id.strip():
+        raise HTTPException(status_code=403, detail="A hospital must be specified.")
+    if user.get("role") == "super_admin":
+        return
+    assigned = user.get("hospital_id")
+    if (
+        user.get("role") != "admin"
+        or not isinstance(assigned, str)
+        or not assigned.strip()
+        or assigned.strip().lower() != hospital_id.strip().lower()
+    ):
+        raise HTTPException(status_code=403, detail="Admin is not assigned to this hospital.")
 
 
 def require_permission(permission: str, *, allow_super_admin: bool = False):
@@ -287,56 +338,40 @@ def scope_items_to_patient_or_admin(
     items: list[dict[str, Any]],
     user: dict[str, Any] | None,
     id_fields: tuple[str, ...] = ("patientId", "patientEmail", "user_email"),
-    hospital_id: str | None = None,
     required_permission: str | None = None,
 ) -> list[dict[str, Any]]:
     """
-    HIPAA / PHI Isolation SSOT Guard:
-    - If user is None (unauthenticated), returns an empty list to prevent data leakage.
-    - If hospital_id is provided or user has hospital_id, filters items to that tenant.
-    - If user has 'patient' role, strictly returns only items whose ID fields match the user's identity.
-    - If user is admin/doctor, restricts to their assigned hospital unless super_admin.
+    Scope records to the authenticated tenant and, for patients, their identity.
+    Unauthenticated callers receive no records; super admins retain platform-wide access.
     """
     if not user:
         return []
 
     role = user.get("role")
+    if role == "super_admin":
+        return items
+    if role not in ("admin", "staff", "patient"):
+        raise HTTPException(status_code=403, detail="A valid user role is required.")
+
     user_hospital = user.get("hospital_id")
-    # Security: Authenticated doctor/admin hospital identity takes strict precedence over unverified client headers
-    if role in ("admin", "staff"):
-        if not isinstance(user_hospital, str) or not user_hospital.strip():
-            return []
-        scoped_hospital = user_hospital
-    elif role != "super_admin" and user_hospital:
-        scoped_hospital = user_hospital
-    else:
-        scoped_hospital = hospital_id or user_hospital
+    if not isinstance(user_hospital, str) or not user_hospital.strip():
+        raise HTTPException(status_code=403, detail="Partner tenant is not assigned.")
+    target_hosp = user_hospital.strip().lower()
+    filtered_items = [
+        item
+        for item in items
+        if isinstance(item.get("hospitalId") or item.get("hospital_id"), str)
+        and (item.get("hospitalId") or item.get("hospital_id")).strip().lower() == target_hosp
+    ]
 
-    filtered_items = items
-    if scoped_hospital and role != "super_admin":
-        target_hosp = scoped_hospital.strip().lower()
-        filtered_items = [
-            item
-            for item in items
-            if isinstance(item.get("hospitalId") or item.get("hospital_id"), str)
-            and (item.get("hospitalId") or item.get("hospital_id")).strip().lower() == target_hosp
-        ]
-
-    if role in ("admin", "super_admin"):
+    if role == "admin":
         return filtered_items
 
-    permissions = user.get("permissions")
-    if (
-        role == "staff"
-        and required_permission
-        and isinstance(permissions, list)
-        and required_permission in permissions
-    ):
+    if role == "staff":
+        permissions = user.get("permissions")
+        if not required_permission or not isinstance(permissions, list) or required_permission not in permissions:
+            raise HTTPException(status_code=403, detail="Tenant read permission is required.")
         return filtered_items
 
     patient_ids = {val for val in (user.get("sub"), user.get("id"), user.get("email")) if val}
     return [item for item in filtered_items if any(item.get(field) in patient_ids for field in id_fields)]
-
-
-# Alias for backward compatibility
-verify_local_jwt = verify_access_token

@@ -4,6 +4,46 @@ import { MORNING_SLOTS, EVENING_SLOTS } from "../../../core/config";
 import { useToast } from "@shared/ui";
 import { BLOCKING_REASON_TEMPLATES } from "../model/calendarConstants";
 
+interface SlotGridProps {
+  label: string;
+  slots: readonly string[];
+  selectedSlots: string[];
+  gridClassName: string;
+  onToggleSlot: (slot: string) => void;
+}
+
+const SlotGrid: React.FC<SlotGridProps> = ({
+  label,
+  slots,
+  selectedSlots,
+  gridClassName,
+  onToggleSlot,
+}) => (
+  <div>
+    <span className="text-[10px] font-bold text-stone-500 block mb-1">{label} Slots:</span>
+    <div className={gridClassName}>
+      {slots.map((slot) => {
+        const isSelected = selectedSlots.includes(slot);
+        return (
+          <button
+            key={slot}
+            type="button"
+            onClick={() => onToggleSlot(slot)}
+            className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer border flex items-center justify-center gap-1 ${
+              isSelected
+                ? "bg-rose-700 text-white border-rose-800 shadow-xs scale-102"
+                : "bg-white text-stone-700 border-stone-300 hover:bg-stone-50"
+            }`}
+          >
+            <span>{isSelected ? "⛔" : "⚪"}</span>
+            {slot}
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);
+
 export interface BlockDateTimeConfig {
   hospitalId?: string;
   doctorId?: string | null;
@@ -111,10 +151,10 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
     });
   };
 
-  const handleSelectAllMorning = () => {
+  const handleSelectAllSessionSlots = (slots: readonly string[]) => {
     setTimePreset("custom");
     setSelectedSlots((prev) => {
-      const merged = Array.from(new Set([...prev, ...morningSlots])).sort();
+      const merged = Array.from(new Set([...prev, ...slots])).sort();
       if (merged.length > 0) {
         setStartTime(merged[0]);
         setEndTime(merged[merged.length - 1]);
@@ -123,17 +163,8 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
     });
   };
 
-  const handleSelectAllEvening = () => {
-    setTimePreset("custom");
-    setSelectedSlots((prev) => {
-      const merged = Array.from(new Set([...prev, ...eveningSlots])).sort();
-      if (merged.length > 0) {
-        setStartTime(merged[0]);
-        setEndTime(merged[merged.length - 1]);
-      }
-      return merged;
-    });
-  };
+  const handleSelectAllMorning = () => handleSelectAllSessionSlots(morningSlots);
+  const handleSelectAllEvening = () => handleSelectAllSessionSlots(eveningSlots);
 
   const handleSelectAllSlots = () => {
     setTimePreset("custom");
@@ -396,55 +427,20 @@ export const BlockDateForm: React.FC<BlockDateFormProps> = ({
                 </div>
               </div>
 
-              {/* Morning slots */}
-              <div>
-                <span className="text-[10px] font-bold text-stone-500 block mb-1">Morning Slots:</span>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {morningSlots.map((s) => {
-                    const isSelected = selectedSlots.includes(s);
-                    return (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => handleToggleSlot(s)}
-                        className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer border flex items-center justify-center gap-1 ${
-                          isSelected
-                            ? "bg-rose-700 text-white border-rose-800 shadow-xs scale-102"
-                            : "bg-white text-stone-700 border-stone-300 hover:bg-stone-50"
-                        }`}
-                      >
-                        <span>{isSelected ? "⛔" : "⚪"}</span>
-                        {s}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Evening slots */}
-              <div>
-                <span className="text-[10px] font-bold text-stone-500 block mb-1">Evening Slots:</span>
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
-                  {eveningSlots.map((s) => {
-                    const isSelected = selectedSlots.includes(s);
-                    return (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => handleToggleSlot(s)}
-                        className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer border flex items-center justify-center gap-1 ${
-                          isSelected
-                            ? "bg-rose-700 text-white border-rose-800 shadow-xs scale-102"
-                            : "bg-white text-stone-700 border-stone-300 hover:bg-stone-50"
-                        }`}
-                      >
-                        <span>{isSelected ? "⛔" : "⚪"}</span>
-                        {s}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <SlotGrid
+                label="Morning"
+                slots={morningSlots}
+                selectedSlots={selectedSlots}
+                gridClassName="grid grid-cols-3 sm:grid-cols-6 gap-1.5"
+                onToggleSlot={handleToggleSlot}
+              />
+              <SlotGrid
+                label="Evening"
+                slots={eveningSlots}
+                selectedSlots={selectedSlots}
+                gridClassName="grid grid-cols-3 sm:grid-cols-5 gap-1.5"
+                onToggleSlot={handleToggleSlot}
+              />
             </div>
           </div>
         )}

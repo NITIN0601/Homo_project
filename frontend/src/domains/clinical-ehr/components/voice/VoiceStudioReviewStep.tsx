@@ -1,16 +1,12 @@
 import React from "react";
-import { useTenant } from "@core/tenancy";
 import type { UserProfile, HomeopathicRemedySuggestion, HomeopathicCaseRecord } from "@core/types";
-import { DOCTOR, HOSPITAL } from "../../../../core/config";
 import {
   LANGUAGE_LABELS,
   type StructuredConsultationDraft,
-  type VoiceStudioTranscriptionResult,
 } from "../../api/voiceStudio";
 
 interface VoiceStudioReviewStepProps {
   draft: StructuredConsultationDraft;
-  evalTelemetry: VoiceStudioTranscriptionResult["telemetry"] | null;
   detectedLang: string;
   detectedLangLabel: string;
   reviewTab: "form" | "json";
@@ -27,12 +23,6 @@ interface VoiceStudioReviewStepProps {
   setEditAdvice: (val: string) => void;
   editDoctorNotes: string;
   setEditDoctorNotes: (val: string) => void;
-  retainAudioOnSystem: boolean;
-  setRetainAudioOnSystem: (val: boolean) => void;
-  audioIsPurged: boolean;
-  setAudioIsPurged: (val: boolean) => void;
-  audioDurationSec: number;
-  audioChecksumSha256: string;
   syncedCaseRecord: HomeopathicCaseRecord | null;
   patientFilteredRecord: Partial<HomeopathicCaseRecord> | null;
   currentPatient: UserProfile;
@@ -59,7 +49,6 @@ interface VoiceStudioReviewStepProps {
 
 export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
   draft,
-  evalTelemetry,
   detectedLang,
   detectedLangLabel,
   reviewTab,
@@ -76,12 +65,6 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
   setEditAdvice,
   editDoctorNotes,
   setEditDoctorNotes,
-  retainAudioOnSystem,
-  setRetainAudioOnSystem,
-  audioIsPurged,
-  setAudioIsPurged,
-  audioDurationSec,
-  audioChecksumSha256,
   syncedCaseRecord,
   patientFilteredRecord,
   currentPatient,
@@ -105,7 +88,14 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
   onClose,
   onApprove,
 }) => {
-  const { tenant } = useTenant();
+  const updateRemedy = (index: number, changes: Partial<HomeopathicRemedySuggestion>) => {
+    setEditRemedies((previous) =>
+      previous.map((remedy, remedyIndex) =>
+        remedyIndex === index ? { ...remedy, ...changes } : remedy
+      )
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Telemetry & Quality Evals Bar */}
@@ -114,7 +104,7 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
           <span className="text-xl">🌐</span>
           <div>
             <span className="text-[10px] font-extrabold uppercase text-purple-900 tracking-wider">
-              Language Result &amp; Accuracy
+              Sample Language
             </span>
             <p className="text-xs font-black text-stone-900">
               {detectedLangLabel || LANGUAGE_LABELS[detectedLang]}
@@ -123,20 +113,6 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {evalTelemetry && (
-            <>
-              <span className="text-[10px] font-mono bg-purple-100 text-purple-900 px-2 py-0.5 rounded-full font-bold border border-purple-200" title="Real-Time Factor: Seconds of compute per second of audio">
-                RTF: {evalTelemetry.rtf}x
-              </span>
-              <span className="text-[10px] font-mono bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-full font-bold border border-emerald-200">
-                Confidence: {Math.round(evalTelemetry.confidence * 100)}%
-              </span>
-              <span className="text-[10px] font-mono bg-stone-100 text-stone-700 px-2 py-0.5 rounded-full font-bold border border-stone-200">
-                STT: {evalTelemetry.computeTimeMs}ms
-              </span>
-            </>
-          )}
-
           {draft.llmResult && (
             <>
               <span className="text-[10px] font-mono bg-indigo-100 text-indigo-900 px-2.5 py-0.5 rounded-full font-bold border border-indigo-200 flex items-center gap-1">
@@ -158,7 +134,7 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
       {/* Raw Transcribed Text Preview */}
       <div className="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-1.5">
         <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 flex items-center gap-1">
-          <span>📄</span> Extracted Conversation Transcript (VoiceStudio Output):
+          <span>📄</span> Synthetic Sample Text (not transcribed from audio):
         </span>
         <p className="text-xs text-stone-800 leading-relaxed font-medium bg-white p-3 rounded-xl border border-stone-200">
           "{draft.rawTranscript}"
@@ -295,12 +271,7 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
                       <input
                         type="text"
                         value={remedyItem.remedy_name}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setEditRemedies((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, remedy_name: val } : r))
-                          );
-                        }}
+                        onChange={(e) => updateRemedy(idx, { remedy_name: e.target.value })}
                         placeholder="e.g. Nux Vomica, Lycopodium, Arnica"
                         className="w-full mt-0.5 p-2 rounded-lg border border-stone-200 text-xs font-bold text-purple-900 outline-none focus:ring-1 focus:ring-purple-500"
                       />
@@ -311,12 +282,7 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
                       <input
                         type="text"
                         value={remedyItem.potency}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setEditRemedies((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, potency: val } : r))
-                          );
-                        }}
+                        onChange={(e) => updateRemedy(idx, { potency: e.target.value })}
                         placeholder="30C, 200C, 1M, Q"
                         className="w-full mt-0.5 p-2 rounded-lg border border-stone-200 text-xs font-bold outline-none focus:ring-1 focus:ring-purple-500"
                       />
@@ -327,12 +293,7 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
                       <input
                         type="text"
                         value={remedyItem.dosage_form}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setEditRemedies((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, dosage_form: val } : r))
-                          );
-                        }}
+                        onChange={(e) => updateRemedy(idx, { dosage_form: e.target.value })}
                         placeholder="Globules, Dilution, Tablets"
                         className="w-full mt-0.5 p-2 rounded-lg border border-stone-200 text-xs outline-none focus:ring-1 focus:ring-purple-500"
                       />
@@ -344,12 +305,7 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
                     <input
                       type="text"
                       value={remedyItem.instructions}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setEditRemedies((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, instructions: val } : r))
-                        );
-                      }}
+                      onChange={(e) => updateRemedy(idx, { instructions: e.target.value })}
                       placeholder="e.g. 4 globules twice daily after food"
                       className="w-full mt-0.5 p-2 rounded-lg border border-stone-200 text-xs outline-none focus:ring-1 focus:ring-purple-500"
                     />
@@ -383,72 +339,8 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
               />
             </div>
 
-            {/* SOURCE OF TRUTH LOCAL AUDIO ARCHIVE & FORENSIC WATERMARK CARD */}
-            <div className="md:col-span-2 p-4 rounded-2xl bg-stone-900 text-white space-y-3 shadow-md">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={retainAudioOnSystem && !audioIsPurged}
-                    disabled={audioIsPurged}
-                    onChange={(e) => setRetainAudioOnSystem(e.target.checked)}
-                    className="w-4 h-4 text-purple-500 rounded cursor-pointer"
-                  />
-                  <span className="text-xs font-black text-white">
-                    🛡️ Retain Audio File on Local Clinic System (Source of Truth)
-                  </span>
-                </label>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 font-mono">
-                    <span>🔒</span> Watermark Active (ABDM / HIPAA)
-                  </span>
-                  {!audioIsPurged && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (confirm("Are you sure you want to permanently purge the local audio recording? (GDPR / ABDM Right to Erasure)")) {
-                          setAudioIsPurged(true);
-                          setRetainAudioOnSystem(false);
-                        }
-                      }}
-                      className="text-[10px] text-red-400 hover:text-red-300 font-bold px-2 py-0.5 rounded bg-red-950/60 border border-red-800 cursor-pointer"
-                    >
-                      🗑️ Purge Recording (Right to Erasure)
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <p className="text-[11px] text-stone-300 leading-relaxed">
-                Retaining raw consultation audio anchors the tamper-evident diagnostic chain for clinical audit trails and statutory medico-legal compliance.
-              </p>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[10px]">
-                <div className="bg-white/5 p-2 rounded-xl border border-white/10">
-                  <span className="text-stone-400 block text-[9px]">LOCAL STATUS</span>
-                  <span className={audioIsPurged ? "text-red-400 font-bold" : "text-emerald-400 font-bold"}>
-                    {audioIsPurged ? "PERMANENTLY PURGED" : "ARCHIVED ON DISK"}
-                  </span>
-                </div>
-                <div className="bg-white/5 p-2 rounded-xl border border-white/10">
-                  <span className="text-stone-400 block text-[9px]">RECORDING DURATION</span>
-                  <span className="text-stone-200">{audioDurationSec} Seconds</span>
-                </div>
-                <div className="bg-white/5 p-2 rounded-xl border border-white/10 sm:col-span-2">
-                  <span className="text-stone-400 block text-[9px]">FORENSIC SHA-256 INTEGRITY</span>
-                  <span className="text-amber-300 font-bold truncate block" title={audioChecksumSha256}>
-                    {audioChecksumSha256 ? `${audioChecksumSha256.slice(0, 14)}… [Verified]` : "Computed On Stop"}
-                  </span>
-                </div>
-              </div>
-
-              <div className="text-[9px] text-stone-400 bg-black/40 p-2 rounded-xl border border-white/5 flex items-start gap-1.5">
-                <span className="text-xs">⚖️</span>
-                <span>
-                  <strong>Clinical Privacy Notice:</strong> Audio watermarked under Digital Personal Data Protection Act (DPDPA 2023) and DISHA guidelines. Non-repudiation signature binds recording to {tenant.doctor?.title || DOCTOR.TITLE} &amp; {tenant.name || HOSPITAL.FULL_NAME}.
-                </span>
-              </div>
+            <div className="md:col-span-2 p-4 rounded-2xl bg-stone-100 text-xs text-stone-700">
+              Audio retention, deletion, watermarking, and integrity verification are not implemented.
             </div>
           </div>
         </div>
@@ -646,7 +538,7 @@ export const VoiceStudioReviewStep: React.FC<VoiceStudioReviewStepProps> = ({
           onClick={onReRecord}
           className="px-4 py-2.5 rounded-xl bg-stone-100 font-bold text-xs text-stone-600 hover:bg-stone-200 transition-colors"
         >
-          ← Re-record Audio
+          ← Return to Demo
         </button>
 
         <div className="flex items-center gap-2">

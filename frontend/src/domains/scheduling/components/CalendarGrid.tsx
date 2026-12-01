@@ -92,7 +92,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
           const disabled = adminMode ? false : (past || booked || isBlocked);
           const selected = adminMode ? isRangeSelected : (ymd === selectedDate);
           const isToday = effectiveTodayYMD === ymd;
-          const festival = holidaysMap.get(ymd);
+          const holiday = holidaysMap.get(ymd);
 
           let cellBg = "white";
           let cellBorder = "1px solid transparent";
@@ -116,10 +116,10 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
               cellBorder = "1.5px dashed #f59e0b";
               textNumColor = "#92400e";
             } else if (past) {
-              cellBg = festival ? "#f5f5f4" : "#fafaf9";
-              cellBorder = festival ? "1px dashed #d6d3d1" : "1px solid #f5f5f4";
+              cellBg = holiday ? "#f5f5f4" : "#fafaf9";
+              cellBorder = holiday ? "1px dashed #d6d3d1" : "1px solid #f5f5f4";
               textNumColor = "#a8a29e";
-            } else if (festival) {
+            } else if (holiday) {
               cellBg = isSunday ? "#fff7ed" : "#ffedd5";
               cellBorder = "1.5px solid #ea580c";
               textNumColor = "#c2410c";
@@ -136,8 +136,8 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
               : hasPartialBlock
               ? "#fffbeb"
               : past
-              ? (festival ? "#f5f5f4" : "#fafaf9")
-              : festival
+              ? (holiday ? "#f5f5f4" : "#fafaf9")
+              : holiday
               ? (isSunday ? "#fff7ed" : "#ffedd5")
               : isSunday
               ? "#fffbeb"
@@ -150,8 +150,8 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
               : hasPartialBlock
               ? "1.5px dashed #f59e0b"
               : past
-              ? (festival ? "1px dashed #d6d3d1" : "1px solid #f5f5f4")
-              : festival
+              ? (holiday ? "1px dashed #d6d3d1" : "1px solid #f5f5f4")
+              : holiday
               ? "1.5px solid #ea580c"
               : isSunday
               ? "1px solid #fde68a"
@@ -165,7 +165,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
               ? "#92400e"
               : past
               ? "#a8a29e"
-              : festival
+              : holiday
               ? "#c2410c"
               : isSunday
               ? "#92400e"
@@ -180,15 +180,15 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
               type="button"
               id={`cal-day-${ymd}`}
               role="gridcell"
-              aria-label={`${day} ${MONTHS[viewMonth]} ${viewYear}${festival ? ` — Indian Festival: ${festival.name}` : ""}${isBlocked ? ` — Doctor Out of Office: ${blockedEntry?.reason}` : isSunday ? " — Sunday: By prior appointment only" : disabled ? " — unavailable" : ""}${selected ? " — selected" : ""}`}
+              aria-label={`${day} ${MONTHS[viewMonth]} ${viewYear}${holiday ? ` — Public holiday: ${holiday.name}` : ""}${isBlocked ? ` — Doctor Out of Office: ${blockedEntry?.reason}` : isSunday ? " — Sunday: By prior appointment only" : disabled ? " — unavailable" : ""}${selected ? " — selected" : ""}`}
               aria-selected={selected}
               aria-disabled={disabled}
               disabled={disabled}
               title={
                 isBlocked
                   ? `${tenantDoctorName} is Out of Office: ${blockedEntry?.reason}${adminMode ? " (Click to inspect / unblock)" : ""}`
-                  : festival
-                  ? `🪔 Indian Festival: ${festival.name}${festival.emoji ? ` ${festival.emoji}` : ""}`
+                  : holiday
+                  ? `${holiday.emoji || "🎉"} ${holiday.name}`
                   : isSunday
                   ? "Sunday: Open by prior appointment only"
                   : adminMode
@@ -267,28 +267,28 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                   }`}
                   aria-hidden="true"
                 >
-                  {festival ? "Sun·Fest" : "Sun"}
+                  {holiday ? "Sun·Hol" : "Sun"}
                 </span>
               )}
 
-              {/* Indian Festival saffron dot & emoji indicator */}
-              {festival && !selected && (
+              {/* Public holiday marker */}
+              {holiday && !selected && (
                 <>
                   <span
                     className={`absolute top-1 right-1 w-2 h-2 rounded-full z-10 ${
                       past ? "bg-stone-300 ring-1 ring-stone-200" : "bg-orange-600 ring-2 ring-orange-200 shadow-xs"
                     }`}
                     aria-hidden="true"
-                    title={`Festival: ${festival.name}${past ? " (Past)" : ""}`}
+                    title={`Public holiday: ${holiday.name}${past ? " (Past)" : ""}`}
                   />
                   <span
                     className={`absolute top-0.5 left-1 text-[8.5px] leading-none select-none pointer-events-none ${
                       past ? "opacity-35 grayscale" : ""
                     }`}
                     aria-hidden="true"
-                    title={festival.name}
+                    title={holiday.name}
                   >
-                    {festival.emoji || "🪔"}
+                    {holiday.emoji || "🎉"}
                   </span>
                   {!isSunday && !isBlocked && (
                     <span
@@ -296,7 +296,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                         past ? "text-stone-400" : "text-orange-900"
                       }`}
                     >
-                      Fest
+                      Hol
                     </span>
                   )}
                 </>

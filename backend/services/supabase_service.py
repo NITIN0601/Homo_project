@@ -22,6 +22,7 @@ from core.config import (
     get_supabase_service_key,
     settings,
 )
+from schemas.dispensary import PartnerInventoryRow
 from shared.http_pool import get_client
 
 logger = logging.getLogger("supabase_service")
@@ -527,6 +528,54 @@ def format_supabase_inventory(item: dict[str, Any]) -> dict[str, Any]:
             item.get("is_active", True) if item.get("is_active") is not None else item.get("isActive", True)
         ),
     }
+
+
+class PartnerInventoryUnavailable(Exception):
+    pass
+
+
+class PartnerInventoryUnprovisioned(PartnerInventoryUnavailable):
+    pass
+
+
+async def fetch_partner_inventory(hospital_id: str, limit: int, offset: int) -> list[dict[str, Any]]:
+    try:
+        client = await get_client()
+        response = await client.get(
+            f"{get_rest_url()}/partner_inventory",
+            params={
+                "select": "*", "hospital_id": f"eq.{hospital_id}", "order": "id.asc",
+                "limit": limit, "offset": offset,
+            },
+            headers=get_headers(),
+            timeout=3.0,
+        )
+        response.raise_for_status()
+        records = response.json()
+        if not isinstance(records, list) or any(
+            not isinstance(item, dict) or item.get("hospital_id") != hospital_id for item in records
+        ):
+            raise ValueError("Invalid or unscoped partner inventory response.")
+        if not records:
+            partner_response = await client.get(
+                f"{get_rest_url()}/hospitals",
+                params={"select": "id", "id": f"eq.{hospital_id}", "limit": 2},
+                headers=get_headers(),
+                timeout=3.0,
+            )
+            partner_response.raise_for_status()
+            partners = partner_response.json()
+            if partners == []:
+                logger.warning("Partner inventory database record is not available.")
+                raise PartnerInventoryUnprovisioned(
+                    "Partner is not provisioned or accessible in the inventory database."
+                )
+            if not isinstance(partners, list) or len(partners) != 1 or partners[0] != {"id": hospital_id}:
+                raise ValueError("Invalid partner database response.")
+        return [format_supabase_inventory(PartnerInventoryRow.model_validate(item).model_dump()) for item in records]
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+        logger.error("Partner inventory could not be loaded: %s", type(exc).__name__)
+        raise PartnerInventoryUnavailable("Partner inventory is unavailable.") from exc
 
 
 async def fetch_appointments_from_supabase() -> list[dict[str, Any]]:

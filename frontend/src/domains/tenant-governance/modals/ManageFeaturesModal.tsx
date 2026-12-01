@@ -5,6 +5,7 @@ import { Button } from "../../../shared/ui/Button";
 import { FeatureToggleGroup } from "../components/FeatureToggleGroup";
 import { AdminCustomizationPolicyFields } from "../components/AdminCustomizationPolicyFields";
 import { useToast } from "@shared/ui";
+import { USE_MOCK_DATA } from "../../../core/config";
 
 export interface ManageFeaturesModalProps {
   isOpen: boolean;
@@ -71,6 +72,20 @@ const ManageFeaturesBody: React.FC<ManageFeaturesBodyProps> = ({ isOpen, hospita
       footer={actions}
     >
       <div className="space-y-4 py-2">
+        <label className="flex items-start gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-sm">
+          <input
+            type="checkbox"
+            checked={features.enableAIGovernance === true}
+            disabled={USE_MOCK_DATA}
+            onChange={(event) => handleToggle("enableAIGovernance", event.target.checked)}
+          />
+          <span>
+            <strong>AI Governance</strong>
+            <span className="block text-xs">
+              {USE_MOCK_DATA ? "Requires a backend-connected session." : "Allow this partner to manage AI metadata and use available AI features. Live providers remain unavailable."}
+            </span>
+          </span>
+        </label>
         <FeatureToggleGroup features={features} onChange={handleToggle} category="all" />
         <AdminCustomizationPolicyFields value={policy} onChange={setPolicy} />
       </div>

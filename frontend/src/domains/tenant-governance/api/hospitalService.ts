@@ -79,12 +79,6 @@ export const hospitalService = {
         body: JSON.stringify(data),
       });
     },
-    toggleDevMode: async (useMockData: boolean) => {
-      return apiFetch("/platform/toggle-dev-mode", {
-        method: "POST",
-        body: JSON.stringify({ use_mock_data: useMockData }),
-      });
-    },
     listHospitals: async (activeOnly = true) => {
       return apiFetch<HospitalTenantConfig[]>(`/hospitals?active_only=${activeOnly}`);
     },

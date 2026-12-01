@@ -18,6 +18,7 @@ Important contract limitations:
 - Many operations still lack explicit typed success-response schemas. Examples below are not generated client-type guarantees.
 - Booking needs an enrolled `hospital_id`. An optional `doctor_id` must belong to that partner; omission creates a pending reception reservation, not an implicit primary-doctor booking.
 - A feature flag does not establish that its API implementation, provider, persistence, or authorization is production-ready.
+- Appointment cancellation sends one authenticated `PUT /appointments/{id}/status` with `{"status":"Cancelled"}`; cancellation reasons are not persisted. All appointment status changes return `503` in real backend mode until durable tenant-scoped scheduling is implemented. Synthetic backend status changes remain available.
 
 ## 2. Base URL, authentication, and tracing
 
@@ -69,6 +70,14 @@ Client headers are not an authorization grant. Do not change a patient's hospita
 - `serverFetch("/api/...")` uses the frontend origin. Development relies on Vite's proxy; deployment needs an equivalent reverse proxy. The backend rewrites legacy `/api/...` paths to `/api/v1/...`.
 - Raw `fetch()` does not automatically inherit the shared client's bearer, tenant, or request-ID headers.
 - The separate VoiceStudio/local-model/provider endpoints are not part of the FastAPI contract merely because a frontend button refers to them.
+- Backend `USE_MOCK_DATA` is loaded at process startup. The former `POST /platform/toggle-dev-mode` route is removed; changing mode requires restarting all workers with consistent configuration. Production validation rejects backend mock mode. Frontend mode is configured independently; disabling mocks does not establish real-data readiness.
+- Doctor profile `PUT` requests must omit `id`, `hospitalId`, and `hospital_id`; the route selects the doctor and does not transfer it. For nested hospital customization, `doctor.id` is a lookup only and `doctor.hospitalId`/`doctor.hospital_id` are rejected with `422`. Cross-partner doctor transfers are not implemented.
+- Appointment, invoice and order lists use the authenticated user's partner claim, not the tenant headers. An unassigned user, unknown role or staff member without the relevant read permission receives `403`. Unauthenticated lists remain empty; invoice and order reads return `503` in real mode. These filters do not replace database-level tenant authorization.
+- `GET /ai/providers` requires an authenticated user with `clinical.records.manage` and a tenant claim. It returns a `no-store` catalog of Gemini, Groq, OpenAI, Anthropic, and Ollama; every entry is unavailable. It returns no credentials, models, tenant configuration, or evidence of provider connectivity. In isolated mock mode the existing admin permission shortcut applies.
+- The legacy backend scribe provider functions reject direct invocation before creating a network client, in both mock and real-data modes. The synthetic provider harness uses fake adapters and is not a live-provider or clinical authorization boundary.
+- `POST /ai/parse-homeopathy` accepts JSON only and rejects client AI-key fields, including legacy aliases and nested fields, even when empty. Clients must omit them; credentials will eventually be resolved server-side. A partner without the AI entitlement receives `403`; an entitled partner gets synthetic-only output in mock mode and `503` in real-data mode. The disabled audio-upload endpoint no longer advertises an API-key field and still returns `503`.
+- Hospital creation, onboarding, and configuration updates accept non-secret AI metadata only as `llmConfig` with `provider`, `modelId`, and `endpointUrl`. Legacy snake_case and flat AI fields, unknown nested fields, and AI key fields (even empty) are rejected. Creation fills omitted fields with the existing Gemini defaults, so specify a matching `modelId` when selecting another provider. This metadata does not enable provider calls or provision a secret store. Existing tenant-record keys remain in storage pending an approved migration and rotation.
+- A super admin can set `enableAIGovernance` through partner feature governance; it defaults to disabled and cannot be delegated to partner admins. `GET /hospitals/{id}/ai-governance` reports the status to a scoped admin, and `PUT` accepts only `llmConfig.provider` and `llmConfig.modelId` when enabled and the backend is in synthetic mode. It rejects keys and endpoint fields and never returns stored secrets. Token usage and live providers are unavailable. `/ai/parse-homeopathy`, `/ai/jev-classify`, and `/ai/jev-repertorize` require the authenticated partner's current entitlement; other demo and AI paths have not yet been comprehensively gated. Frontend-only mock mode cannot grant the server entitlement.
 
 ## 3. Read-only smoke checks
 
@@ -119,7 +128,10 @@ curl --fail-with-body -sS "$API_BASE/admin/alerts?limit=5" \
 | `GET /hospitals/{hospital_id}/doctors` | `active_only`: boolean, default `true`. Use returned doctor IDs, not an invented ID. |
 | `GET /appointments` | `limit`: 1-200, default 50; `offset`: nonnegative, default 0; optional `status`. |
 | `GET /consultation-invoices`, `GET /orders` | `limit`: 1-200; `offset`: nonnegative. |
-| `GET /inventory` | `limit`: 1-500, default 100; `offset`: nonnegative. |
+| `GET /auth/session` | Requires a valid non-MFA-pending bearer token and returns a limited identity profile derived from its verified claims. It does not re-query account membership. |
+| `GET /logistics/track/{tracking_id}` | Authenticated mock-mode only. Patients require a verified order owner and tenant; staff require `orders.read`; admins are tenant-scoped. Unknown or inaccessible shipments return `404`; real mode returns `503`. Legacy records without verified ownership cannot be tracked by patients. |
+| `GET /hospitals/{hospital_id}/inventory` | Authenticated read, `inventory.read` or super-admin; non-super-admin must match the token's assigned hospital ID. `limit`: 1-500, default 100; `offset`: nonnegative. Uses the partner inventory table even if the backend is in mock mode. On an empty page, the backend checks that the partner's database record is accessible; if not, it returns `503` rather than claiming empty stock. Missing/unavailable storage or invalid records also return `503`. A successful empty page means no items at that offset, not necessarily that the full inventory is empty. This does not provision or synchronize hospital records. |
+| `GET /inventory` | Legacy mock-mode endpoint, `limit`: 1-500, default 100; `offset`: nonnegative. Real mode returns `503`; use the scoped read above. |
 | `GET /scheduling/continuity-preference` | Required `identifier`; optional `hospital_id`, `date`, `slot`. |
 | `GET /patients/{patient_id}/visits`, `GET /remedies/prescribed/{patient_id}` | Patient identity from the authenticated profile/record contract, not a display name. |
 | `GET /patient-records` | `view=mobile` or `view=admin`; requires authentication and additional role checks. Do not treat mobile view as public. |
@@ -129,6 +141,8 @@ curl --fail-with-body -sS "$API_BASE/admin/alerts?limit=5" \
 | `DELETE /super-admin/hospitals/{hospital_id}` | `permanent`: boolean, default `false`. Destructive; **not** part of smoke testing. |
 
 For additional operations and the exact current bounds/defaults, use Swagger/OpenAPI rather than guessing a parameter from a frontend variable name.
+
+Demo order creation binds tenant and patient ownership to the authenticated identity. A super-admin must specify `hospital_id` if not assigned a tenant. Reusing an order ID returns `409` rather than overwriting an existing order.
 
 ## 4. JSON write examples: isolated demo only
 
@@ -179,7 +193,7 @@ Do not mix the snake_case booking model with the camelCase direct-create model.
 | --- | --- | --- |
 | `POST /book-appointment` | `user_email`, `user_name`, `start_time`, `end_time` | Enrolled `hospital_id`, optional matching `doctor_id` (otherwise reception assigns); optional `hospital_date`, `hospital_slot`, `user_timezone`, `consultation_type`. Times must be in the future. Calendar/notification side effects require separate testing. |
 | `POST /appointments` | `patientName`, `patientEmail`, `date`, `slot` | `hospitalId`, `doctorId`, `patientId`, optional `status`; direct persistence does not demonstrate the complete booking flow. |
-| `PUT /appointments/{appointment_id}/status` | `status` | Valid existing appointment ID. Enum includes `Confirmed`, `Pending`, `Cancelled`, `Completed`, `No-Show`, `In Consultation`. |
+| `PUT /appointments/{appointment_id}/status` | `status` | Valid existing appointment ID. Enum includes `Confirmed`, `Pending`, `Cancelled`, `Completed`, `No-Show`, `In Consultation`. Requires `appointments.manage` or super-admin; returns `503` in real backend mode. |
 
 Example booking body: replace `doctor_id` with a returned roster ID and select a valid **future** time/slot before posting. This illustrative timestamp must not be reused after it has passed.
 
@@ -220,7 +234,7 @@ Invoice writes require an admin, not a patient. Invoice creation is not proof of
 - `amount` must be greater than zero. Status values are lowercase: `pending`, `processing`, `paid`, `cancelled`.
 - `PUT /consultation-invoices/{invoice_id}` accepts fields such as `status`, `transactionRef`, `paymentMethod`, `customPatientUpi`, `bankName`, `amount`, and `description`.
 - Do not send frontend-only `patientUpiId`, `selectedBank`, or `submittedAt` and assume they were persisted; they are not fields of that update model.
-- `POST /inventory/{item_id}/restock` accepts `{"qty":10}`; `qty` must be an integer of at least 1. Use a real synthetic inventory ID and admin authentication.
+- In mock backend mode, `POST /inventory/{item_id}/restock` accepts `{"qty":10}`; `qty` must be an integer of at least 1. Use a synthetic inventory ID and authorized authentication. Legacy inventory update and restock return `503` in real backend mode; partner-specific writes are not implemented.
 
 ### Multipart bodies and unavailable clinical uploads
 
@@ -282,7 +296,7 @@ The inventory covered **100 HTTP/EventSource call sites in non-test, non-mock fr
 | Remote client audit endpoint missing | [auditClient](../frontend/src/core/observability/auditClient.ts) posts to `/audit-trail` (404). `/telemetry/report` is for sanitized diagnostics, not a substitute clinical audit ledger. |
 | Tenant-config target missing and double-prefixed | [tenantConfigService](../frontend/src/core/tenancy/configuration/tenantConfigService.ts) passes `/api/v1/tenants/{id}/config` to `apiFetch`; with the standard base this becomes `/api/v1/api/v1/...` (404). No tenant-config route is declared; the hospital metadata route exists. No production caller was found for this loader in the inventory. |
 | Generic clinical object-storage target missing | [clinicalStorageService](../frontend/src/domains/clinical-ehr/api/clinicalStorageService.ts) posts to `/clinical-storage/upload` (404) and can return a fabricated resource path after failure. The normal connected prescription flow is gated, but this helper is not a working storage implementation. |
-| Hash-verification target mismatch | [imageUploadPipeline](../frontend/src/domains/clinical-ehr/api/imageUploadPipeline.ts) uses `/anti-spam/verify-and-register-hash` (404). The declared route is `/upload/check-file-hash`, requires an admin bearer token, and accepts `file_hash`, `file_name`, `file_size_bytes`, optional `mime_type`; caller-supplied `uploaded_by` is not the model contract. |
+| Hash registration is not a media upload | [imageUploadPipeline](../frontend/src/domains/clinical-ehr/api/imageUploadPipeline.ts) now calls the declared `/upload/check-file-hash` route through shared authenticated transport and sends the hash plus file metadata. That endpoint only records the hash; it does not store or upload the file bytes. |
 | Protected requests bypass shared transport | Raw polling and mobile clinical calls omit the common bearer/tenant/request-ID handling. Unauthenticated visit-summary polling returns 401. Passing authenticated API requests does not repair these callers. |
 | Errors can appear as successful offline state | Scheduling, billing, clinical reads/writes, and other helpers catch errors and return local data, empty values, or `null`. These need explicit error and tenant-aware lifecycle handling, not documentation-only suppression. |
 | Multipart header conflict | The shared HTTP client defaults to JSON Content-Type even when a caller supplies FormData. A multipart-aware transport is needed before activating those uploads. |

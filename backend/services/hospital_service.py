@@ -9,9 +9,19 @@ from datetime import datetime, timezone
 from typing import Any
 
 from core.config import settings
+from core.currency_utils import resolve_facility_currency
 from core.google_review_links import validate_google_review_url
+from core.llm_config import HospitalLLMSchema, validate_llm_configuration
 from core.tenant_domains import normalize_tenant_domain, validate_tenant_host_availability
+from holiday_utils import normalize_holiday_calendar
 from services.data_store import load_json, save_json
+from services.doctor_service import (
+    DOCTORS_FILE,
+    get_all_doctors,
+    get_doctor,
+    save_doctor,
+    validate_doctor_hospital_assignment,
+)
 
 logger = logging.getLogger("hospital_service")
 
@@ -69,6 +79,11 @@ def get_hospital_by_domain(domain: str) -> dict[str, Any] | None:
     for h in hospitals:
         if (h.get("domain") or "").lower().rstrip(".") == clean_domain:
             return h
+    if clean_domain.startswith("www."):
+        root_domain = clean_domain[4:]
+        for h in hospitals:
+            if (h.get("domain") or "").lower().rstrip(".") == root_domain:
+                return h
     for h in hospitals:
         for sub in h.get("subdomains") or []:
             if clean_domain.split(".", 1)[0] == str(sub).lower():
@@ -120,6 +135,8 @@ def save_hospital(hospital_data: dict[str, Any]) -> dict[str, Any]:
 
 def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
     """Dynamically creates a new hospital tenant with standardized structure."""
+    llm_config = validate_llm_configuration(data) or HospitalLLMSchema()
+    calendar = normalize_holiday_calendar(data.get("holidayCalendar"))
     h_id = data.get("id", "").strip().lower()
     if not h_id:
         raise ValueError("Hospital 'id' slug is required.")
@@ -130,6 +147,11 @@ def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
 
     domain = normalize_tenant_domain(data.get("domain"))
     validate_tenant_host_availability(h_id, domain, hospitals)
+    override = data.get("currencyOverride")
+    if override is not None and not isinstance(override, str):
+        raise ValueError("Invalid currency override.")
+    override = override.strip().upper() if override else None
+    currency = resolve_facility_currency(data.get("country", "India"), override)
 
     default_features = {
         "enableECommerce": True,
@@ -152,8 +174,10 @@ def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
         "tagline": data.get("tagline", "Quality patient-first healthcare"),
         "domain": domain,
         "subdomains": [h_id],
-        "currency": data.get("currency") or "INR",
-        "currencySymbol": data.get("currencySymbol") or "₹",
+        "currency": currency["code"],
+        "currencySymbol": currency["symbol"],
+        "currencyOverride": override,
+        "holidayCalendar": calendar,
         "hours": data.get("hours"),
         "legal": data.get("legal") or {
             "termsConditionsText": data.get("terms_conditions_text"),
@@ -207,12 +231,7 @@ def create_hospital(data: dict[str, Any]) -> dict[str, Any]:
                 "Mobile (iOS / Android)",
             ],
         },
-        "llmConfig": data.get("llmConfig") or {
-            "provider": data.get("llm_provider", "gemini"),
-            "modelId": data.get("llm_model_id", "gemini-1.5-flash"),
-            "apiKey": data.get("llm_api_key", ""),
-            "endpointUrl": data.get("llm_endpoint_url", ""),
-        },
+        "llmConfig": llm_config.model_dump(),
         "paymentGateway": data.get("paymentGateway") or {
             "provider": data.get("payment_provider", "upi"),
             "merchantId": data.get("payment_merchant_id", ""),
@@ -277,8 +296,6 @@ def delete_hospital(hospital_id: str, soft_delete: bool = True) -> dict[str, Any
 
     # Cascade soft deactivation to associated doctors
     try:
-        from services.doctor_service import DOCTORS_FILE, get_all_doctors
-
         doctors = get_all_doctors()
         updated = False
         for doc in doctors:
@@ -303,6 +320,9 @@ def update_hospital_customization(hospital_id: str, updates: dict[str, Any]) -> 
     Atomically updates hospital and clinic branding, contact info, and bio
     from the Admin Customization Tab, maintaining single source of truth across all sessions.
     """
+    validate_llm_configuration(updates)
+    if isinstance(updates.get("doctor"), dict):
+        validate_doctor_hospital_assignment(updates["doctor"])
     hospital = get_hospital(hospital_id)
     if not hospital:
         raise ValueError(f"Hospital '{hospital_id}' not found.")
@@ -343,11 +363,10 @@ def update_hospital_customization(hospital_id: str, updates: dict[str, Any]) -> 
         doc_id = updates["doctor"].get("id")
         if doc_id:
             try:
-                from services.doctor_service import get_doctor, save_doctor
-
                 doc = get_doctor(doc_id, hospital_id=hospital_id)
                 if doc:
-                    doc.update(updates["doctor"])
+                    doc.update({key: value for key, value in updates["doctor"].items() if key != "id"})
+                    hospital["doctor"]["id"] = doc["id"]
                     doc["updatedAt"] = datetime.now(timezone.utc).isoformat()
                     save_doctor(doc)
             except Exception as exc:

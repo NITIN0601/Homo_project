@@ -60,6 +60,7 @@ export interface UserProfile {
   hospital_id?: string;
   assigned_doctor_id?: string;
   assigned_doctor_name?: string;
+  countryCode?: string;
 }
 
 /** Null = no one is logged in (guest state) */
@@ -469,6 +470,7 @@ export interface ConsultationInvoice {
   amount: number;
   currency?: string;
   currencySymbol?: string;
+  currencyAmountConfirmed?: boolean;
   consultationType: "In-Person Hospital Visit" | "Online Tele-Consultation" | "Follow-up Review";
   notes?: string;
   status: ConsultationInvoiceStatus;
@@ -503,6 +505,7 @@ export type AppAction =
   | { type: "UPDATE_QUANTITY";    payload: { id: string; quantity: number } }
   | { type: "CLEAR_CART" }
   | { type: "LOGIN";              payload: UserProfile }
+  | { type: "RESTORE_SESSION";    payload: UserProfile }
   | { type: "LOGOUT" }
   | { type: "OPEN_AUTH_MODAL" }
   | { type: "CLOSE_AUTH_MODAL" }

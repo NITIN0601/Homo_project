@@ -1,15 +1,18 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { UserProfile, ConsultationInvoice } from "@core/types";
 import { useTenant } from "@core/tenancy";
 import { HOSPITAL } from "../../../core/config";
 import { formatCurrency, formatDateISO, formatDateTime } from "../../../shared/utils/format";
 import { Modal, Button, Input, Textarea } from "../../../shared/ui";
+import { countryCurrency, loadCurrencyCatalog, type CurrencyCatalog } from "../../../core/api/currencyCatalog";
+import { currencyAmountFitsPrecision } from "../../../shared/utils/currency";
 
 interface PostConsultationFeeModalProps {
   isOpen: boolean;
   patient: UserProfile | null;
   onClose: () => void;
-  onPostInvoice: (invoice: ConsultationInvoice) => void;
+  onPostInvoice: (invoice: ConsultationInvoice) => Promise<void>;
+  canOverrideCurrency: boolean;
 }
 
 export const PostConsultationFeeModal: React.FC<PostConsultationFeeModalProps> = ({
@@ -17,19 +20,66 @@ export const PostConsultationFeeModal: React.FC<PostConsultationFeeModalProps> =
   patient,
   onClose,
   onPostInvoice,
+  canOverrideCurrency,
 }) => {
   const { tenant } = useTenant();
-  const [feeAmount, setFeeAmount] = useState<number>(750);
+  const [feeAmount, setFeeAmount] = useState("");
+  const [currency, setCurrency] = useState(tenant.currency);
+  const [confirmed, setConfirmed] = useState(false);
+  const [catalog, setCatalog] = useState<CurrencyCatalog | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [feeType, setFeeType] = useState<ConsultationInvoice["consultationType"]>("In-Person Hospital Visit");
   const [feeDate, setFeeDate] = useState<string>(() => formatDateISO());
   const [feeNotes, setFeeNotes] = useState<string>("Comprehensive clinical consultation & case taking review");
   const [feeInitialStatus, setFeeInitialStatus] = useState<"pending" | "paid">("pending");
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setCurrency(tenant.currency);
+    setFeeAmount(tenant.doctor?.consultationFee == null ? "" : String(tenant.doctor.consultationFee));
+    setConfirmed(false);
+    setSuccessMessage(null);
+    setError(null);
+    setCatalogError(null);
+    const controller = new AbortController();
+    loadCurrencyCatalog(controller.signal).then(setCatalog).catch((err: unknown) => {
+      if (!controller.signal.aborted) setCatalogError(err instanceof Error ? err.message : "Currency lookup unavailable.");
+    });
+    return () => controller.abort();
+  }, [isOpen, patient?.id, tenant.id, tenant.currency, tenant.doctor?.consultationFee]);
+
   if (!patient) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const isDifferentCurrency = currency !== tenant.currency;
+  const selectedCurrency = catalog?.currencies.find((item) => item.code === currency);
+  const symbol = isDifferentCurrency ? selectedCurrency?.symbol : tenant.currencySymbol;
+  const patientCurrency = patient.countryCode && catalog ? countryCurrency(catalog, patient.countryCode) : null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const amount = Number(feeAmount);
+    if (!feeAmount.trim() || !Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
+      setError("Enter an amount greater than zero and at most 10,000,000.");
+      return;
+    }
+    if (isDifferentCurrency && (!canOverrideCurrency || !confirmed || !selectedCurrency)) {
+      setError("Select an available currency and confirm the manually entered amount.");
+      return;
+    }
+    if (!selectedCurrency) {
+      setError("Currency metadata is unavailable; reload before posting the invoice.");
+      return;
+    }
+    if (!currencyAmountFitsPrecision(amount, selectedCurrency.fractionDigits)) {
+      setError(`${currency} amounts support at most ${selectedCurrency.fractionDigits} decimal places.`);
+      return;
+    }
+    if (submitting || successMessage) return;
+    setSubmitting(true);
+    setError(null);
 
     const newInvoice: ConsultationInvoice = {
       id: `inv-${Date.now().toString(36)}`,
@@ -37,9 +87,10 @@ export const PostConsultationFeeModal: React.FC<PostConsultationFeeModalProps> =
       patientName: patient.name,
       doctorName: tenant?.doctor?.title || HOSPITAL.DOCTOR_TITLE,
       visitDate: feeDate || formatDateISO(),
-      amount: Number(feeAmount) || (tenant.doctor?.consultationFee ?? 750),
-      currency: tenant.currency || "INR",
-      currencySymbol: tenant.currencySymbol || "₹",
+      amount,
+      currency,
+      currencySymbol: symbol,
+      currencyAmountConfirmed: isDifferentCurrency && confirmed,
       consultationType: feeType,
       notes: feeNotes.trim() || "Consultation fee for clinical case analysis",
       status: feeInitialStatus,
@@ -49,12 +100,14 @@ export const PostConsultationFeeModal: React.FC<PostConsultationFeeModalProps> =
       transactionRef: feeInitialStatus === "paid" ? `CASH-REC-${Math.floor(100000 + Math.random() * 900000)}` : undefined,
     };
 
-    onPostInvoice(newInvoice);
-    setSuccessMessage(`✓ Consultation fee of ${formatCurrency(newInvoice.amount, tenant.currency, tenant.currencySymbol)} posted for ${patient.name}!`);
-    setTimeout(() => {
-      setSuccessMessage(null);
-      onClose();
-    }, 1200);
+    try {
+      await onPostInvoice(newInvoice);
+      setSuccessMessage(`Consultation fee of ${formatCurrency(amount, currency, symbol)} posted for ${patient.name}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to post the invoice.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -79,9 +132,10 @@ export const PostConsultationFeeModal: React.FC<PostConsultationFeeModalProps> =
             form="post-fee-form"
             variant="primary"
             size="sm"
+            disabled={submitting || Boolean(successMessage)}
             className="bg-amber-600 hover:bg-amber-700 text-white font-bold"
           >
-            <span>💳</span> Post Fee Invoice ({formatCurrency(feeAmount, tenant.currency, tenant.currencySymbol)}) →
+            {submitting ? "Posting..." : "Post Fee Invoice"}
           </Button>
         </div>
       }
@@ -90,6 +144,26 @@ export const PostConsultationFeeModal: React.FC<PostConsultationFeeModalProps> =
         {successMessage && (
           <div className="bg-emerald-100 border border-emerald-300 text-emerald-800 p-3 rounded-xl font-bold text-center animate-fadeIn">
             {successMessage}
+          </div>
+        )}
+        {error && <p role="alert" className="text-red-700">{error}</p>}
+        {catalogError && <p role="alert" className="text-red-700">Currency lookup failed: {catalogError}</p>}
+        {patientCurrency && patientCurrency.code !== tenant.currency && (
+          <p className="rounded-xl bg-amber-50 p-3 text-amber-900">
+            Patient country suggests {patientCurrency.code}; facility currency is {tenant.currency}. Verify the appropriate currency and amount.
+          </p>
+        )}
+        {canOverrideCurrency && (
+          <div>
+            <label htmlFor="invoice-currency" className="text-[10px] font-bold text-stone-500 uppercase">Invoice currency</label>
+            <select id="invoice-currency" value={currency} disabled={!catalog || submitting || Boolean(successMessage)}
+              onChange={(e) => { setCurrency(e.target.value); setFeeAmount(""); setConfirmed(false); }}
+              className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2 bg-white">
+              <option value={tenant.currency}>{tenant.currency} (facility default)</option>
+              {catalog?.currencies.filter((item) => item.code !== tenant.currency).map((item) => (
+                <option key={item.code} value={item.code}>{item.code} — {item.name}</option>
+              ))}
+            </select>
           </div>
         )}
 
@@ -120,36 +194,26 @@ export const PostConsultationFeeModal: React.FC<PostConsultationFeeModalProps> =
         <div>
           <div className="flex items-center justify-between mb-1">
             <label className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">
-              Consultation Fee Amount ({tenant.currency || "INR"} {tenant.currencySymbol || "₹"})
+              Consultation Fee Amount ({currency} {symbol})
             </label>
-            <span className="text-[10px] text-stone-400">Standard: {tenant.currencySymbol || "₹"}{tenant.doctor.consultationFee || 750}</span>
-          </div>
-
-          <div className="flex items-center gap-2 mb-2">
-            {[500, 750, 1000, 1500].map((amt) => (
-              <button
-                key={amt}
-                type="button"
-                onClick={() => setFeeAmount(amt)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                  feeAmount === amt
-                    ? "bg-stone-900 text-amber-400 border-stone-900 shadow-xs"
-                    : "bg-stone-100 border-stone-200 text-stone-700 hover:bg-stone-200"
-                }`}
-              >
-                {formatCurrency(amt, tenant.currency, tenant.currencySymbol)}
-              </button>
-            ))}
+            {!isDifferentCurrency && <span className="text-[10px] text-stone-400">Standard: {tenant.currencySymbol}{tenant.doctor.consultationFee}</span>}
           </div>
 
           <Input
             type="number"
-            min={0}
-            step={50}
+            min={0.01}
+            max={10_000_000}
+            step="any"
             required
             value={feeAmount}
-            onChange={(e) => setFeeAmount(Number(e.target.value))}
+            onChange={(e) => { setFeeAmount(e.target.value); setConfirmed(false); }}
           />
+          {isDifferentCurrency && (
+            <label className="flex gap-2 mt-2 text-amber-900">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+              I entered and verified the amount in {currency}. No exchange-rate conversion is performed.
+            </label>
+          )}
         </div>
 
         {/* Consultation / Visit Date */}

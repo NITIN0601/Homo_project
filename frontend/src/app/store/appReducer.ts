@@ -8,6 +8,10 @@ import { STORAGE_KEYS, USE_MOCK_DATA } from "../../core/config";
 import { MOCK_VISIT_SUMMARIES as DEMO_VISIT_SUMMARIES } from "../../mocks";
 import { syncUrlWithState } from "../router/routeParser";
 
+const emptySynchronizedData = () => ({
+  appointments: [], blockedDates: [], visitSummaries: {}, consultationInvoices: [],
+});
+
 // ─── Reducer (SSOT) ───────────────────────────────────────────────────────────
 export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
@@ -170,26 +174,50 @@ export function appReducer(state: AppState, action: AppAction): AppState {
 
     case "LOGIN": {
       try {
-        localStorage.setItem(STORAGE_KEYS.AUTH_PROFILE, JSON.stringify(action.payload));
+        if (USE_MOCK_DATA) {
+          localStorage.setItem(STORAGE_KEYS.AUTH_PROFILE, JSON.stringify(action.payload));
+        } else {
+          localStorage.removeItem(STORAGE_KEYS.AUTH_PROFILE);
+        }
         sessionStorage.removeItem(STORAGE_KEYS.EXPLICIT_LOGOUT);
       } catch {
         // ignore
       }
       const targetPage: Page = action.payload.role === "super_admin"
         ? "super-admin-dashboard"
-        : action.payload.role === "admin"
+        : action.payload.role === "admin" || action.payload.role === "staff"
           ? "admin-dashboard"
           : (state.activePage === "admin-dashboard" || state.activePage === "super-admin-dashboard" ? "home" : state.activePage);
 
       if (typeof window !== "undefined") {
-        syncUrlWithState(targetPage, state.adminTab);
+        syncUrlWithState(targetPage, action.payload.role === "staff" ? "dashboard" : state.adminTab);
       }
 
       return {
         ...state,
+        ...(!USE_MOCK_DATA ? emptySynchronizedData() : {}),
         authUser:        action.payload,
         activePage:      targetPage,
+        adminTab:        action.payload.role === "staff" ? "dashboard" : state.adminTab,
         isAuthModalOpen: false,
+      };
+    }
+
+    case "RESTORE_SESSION": {
+      const onHomePage = state.activePage === "home" && typeof window !== "undefined" &&
+        (window.location.pathname === "/" || window.location.pathname === "/home");
+      const activePage = onHomePage
+        ? action.payload.role === "super_admin"
+          ? "super-admin-dashboard"
+          : action.payload.role === "admin" || action.payload.role === "staff"
+            ? "admin-dashboard"
+            : state.activePage
+        : state.activePage;
+      return {
+        ...state,
+        ...(!USE_MOCK_DATA ? emptySynchronizedData() : {}),
+        authUser: action.payload,
+        activePage,
       };
     }
 
@@ -206,6 +234,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       }
       return {
         ...state,
+        ...(!USE_MOCK_DATA ? emptySynchronizedData() : {}),
         authUser:    null,
         activePage:  "home",
         cart:        [],
@@ -415,10 +444,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "RESET_CLINICAL_STATE": {
       return {
         ...state,
-        appointments: [],
-        blockedDates: [],
-        visitSummaries: {},
-        consultationInvoices: [],
+        ...emptySynchronizedData(),
       };
     }
 

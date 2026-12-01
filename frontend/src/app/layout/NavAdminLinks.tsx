@@ -49,7 +49,7 @@ export const NavAdminLinks: React.FC<NavAdminLinksProps> = ({
       >
         <span>📅</span>
         <span>Appointments</span>
-        <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded-md bg-emerald-200/80 text-emerald-900 border border-emerald-300">
+        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-emerald-200/80 text-emerald-900 border border-emerald-300">
           {adminStats.todayAppts} Today
         </span>
       </button>
@@ -68,7 +68,7 @@ export const NavAdminLinks: React.FC<NavAdminLinksProps> = ({
       >
         <span>👥</span>
         <span>Patients Records</span>
-        <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded-md bg-teal-200/80 text-teal-900 border border-teal-300">
+        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-teal-200/80 text-teal-900 border border-teal-300">
           {adminStats.registeredPatients}
         </span>
       </button>
@@ -87,7 +87,7 @@ export const NavAdminLinks: React.FC<NavAdminLinksProps> = ({
       >
         <span>📦</span>
         <span>Medical Supplies</span>
-        <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded-md bg-purple-200/80 text-purple-900 border border-purple-300">
+        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-purple-200/80 text-purple-900 border border-purple-300">
           {adminStats.totalStock}
           {adminStats.lowStock > 0 && (
             <span className="ml-1 text-amber-900 font-black">({adminStats.lowStock} Low)</span>
@@ -109,6 +109,19 @@ export const NavAdminLinks: React.FC<NavAdminLinksProps> = ({
       >
         <span>⚙️</span>
         <span>Customization</span>
+      </button>
+      <button
+        id="admin-nav-team"
+        onClick={() => onAdminNav("team")}
+        className={`flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer whitespace-nowrap ${
+          activePage === "admin-dashboard" && activePrimaryGroup === "team"
+            ? "bg-emerald-100 text-emerald-950 font-black shadow-xs ring-1 ring-emerald-300"
+            : "text-stone-600 hover:text-stone-900 hover:bg-stone-100/80"
+        }`}
+        aria-label="Partner Team & Roles"
+      >
+        <span>🧑‍🤝‍🧑</span>
+        <span>Team</span>
       </button>
     </div>
   );

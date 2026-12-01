@@ -62,7 +62,7 @@ export const HospitalCard: React.FC<HospitalCardProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenFeatures(hospital)}
-                  className="font-extrabold text-indigo-900 hover:underline focus-visible:underline cursor-pointer text-left"
+                  className="block max-w-full truncate font-extrabold text-indigo-900 hover:underline focus-visible:underline cursor-pointer text-left"
                   aria-label={`Manage features for ${hospital.name}`}
                 >
                   {hospital.name}

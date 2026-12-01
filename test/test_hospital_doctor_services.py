@@ -5,6 +5,7 @@ and dynamic scheduling dispatch without hardcoded clinic identities.
 """
 
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -14,7 +15,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
 from main import app
-from services.data_store import APPOINTMENTS_FILE, load_json, save_json
+from services.data_store import APPOINTMENTS_FILE, load_json, save_json, update_appointment_status
 from services.doctor_service import DOCTORS_FILE, get_primary_doctor, list_doctors
 from services.hospital_service import HOSPITALS_FILE, get_hospital, list_hospitals
 
@@ -101,9 +102,6 @@ class TestHospitalDoctorServices(unittest.TestCase):
         self.assertEqual(res.json()[0]["id"], "doc-001")
 
     def test_booking_with_custom_hospital_and_doctor(self):
-        import time
-
-        from services.data_store import update_appointment_status
         unique_min = int(time.time()) % 50 + 10
         start_iso = f"2026-12-25T11:{unique_min:02d}:00"
         end_iso = f"2026-12-25T11:{unique_min+15:02d}:00"

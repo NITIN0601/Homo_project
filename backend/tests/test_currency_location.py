@@ -3,31 +3,44 @@ Unit Tests for Location-to-Currency Resolution and Dynamic Country Billing.
 """
 
 import asyncio
+import json
 import unittest
 import uuid
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from core.currency_utils import format_currency, infer_currency_from_country
-from services.auth_service import ACCOUNTS_FILE, INVITES_FILE
-from services.data_store import load_json, save_json
-from services.doctor_service import DOCTORS_FILE
-from services.hospital_service import HOSPITALS_FILE
+from core.currency_utils import (
+    currency_catalog,
+    format_currency,
+    infer_currency_from_country,
+    resolve_facility_currency,
+)
+from core.security import get_current_user, require_super_admin_role
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from routes.billing import router as billing_router
+from routes.hospital import router, update_hospital_details_endpoint
+from services.doctor_service import DOCTORS_FILE, get_all_doctors
+from services.hospital_service import HOSPITALS_FILE, get_all_hospitals, save_json
 from services.onboarding_service import onboard
 
 
 class TestCurrencyLocationResolution(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._orig_hospitals = load_json(HOSPITALS_FILE, default=[])
-        cls._orig_doctors = load_json(DOCTORS_FILE, default=[])
-        cls._orig_accounts = load_json(ACCOUNTS_FILE, default={})
-        cls._orig_invites = load_json(INVITES_FILE, default={})
+        cls._directory = TemporaryDirectory()
+        cls._data_dir = patch("services.data_store.BACKEND_DATA_DIR", Path(cls._directory.name))
+        cls._data_dir.start()
+        cls._audit = patch("services.onboarding_service.record_audit_entry")
+        cls._audit.start()
 
     @classmethod
     def tearDownClass(cls):
-        save_json(HOSPITALS_FILE, cls._orig_hospitals)
-        save_json(DOCTORS_FILE, cls._orig_doctors)
-        save_json(ACCOUNTS_FILE, cls._orig_accounts)
-        save_json(INVITES_FILE, cls._orig_invites)
+        cls._audit.stop()
+        cls._data_dir.stop()
+        cls._directory.cleanup()
     def test_infer_currency_for_major_countries(self):
         # India -> INR
         curr = infer_currency_from_country("India")
@@ -51,6 +64,8 @@ class TestCurrencyLocationResolution(unittest.TestCase):
         curr_uae = infer_currency_from_country("United Arab Emirates")
         self.assertEqual(curr_uae["code"], "AED")
         self.assertEqual(curr_uae["symbol"], "AED")
+        self.assertEqual(infer_currency_from_country("Qatar")["code"], "QAR")
+        self.assertEqual(infer_currency_from_country("Saudi Arabia")["code"], "SAR")
 
         # Eurozone
         curr_de = infer_currency_from_country("Germany")
@@ -66,15 +81,69 @@ class TestCurrencyLocationResolution(unittest.TestCase):
         self.assertEqual(infer_currency_from_country("Singapore")["code"], "SGD")
 
     def test_fallback_currency(self):
-        # Fallback to INR
-        curr_empty = infer_currency_from_country("")
-        self.assertEqual(curr_empty["code"], "INR")
+        for country in ("", None, "Atlantis", "BT", "PA"):
+            self.assertIsNone(infer_currency_from_country(country))
+            with self.assertRaises(ValueError):
+                resolve_facility_currency(country, None)
+        self.assertEqual(resolve_facility_currency("BT", "BTN")["code"], "BTN")
+        with self.assertRaises(ValueError):
+            resolve_facility_currency("IN", "ZZZ")
 
-        curr_none = infer_currency_from_country(None)
-        self.assertEqual(curr_none["code"], "INR")
+    def test_demo_catalog_matches_backend_babel_catalog(self):
+        root = Path(__file__).resolve().parents[2]
+        catalog_file = root / "frontend/src/core/config/currencyCatalog.generated.json"
+        self.assertEqual(json.loads(catalog_file.read_text(encoding="utf-8")), currency_catalog())
+        self.assertEqual(infer_currency_from_country("BRA")["code"], "BRL")
 
-        curr_unknown = infer_currency_from_country("Atlantis")
-        self.assertEqual(curr_unknown["code"], "INR")
+    def test_currency_catalog_refreshes_when_active_currencies_change(self):
+        with patch("core.currency_utils.date") as clock:
+            clock.today.return_value = date(2022, 1, 1)
+            before = currency_catalog()
+            self.assertEqual(infer_currency_from_country("HR")["code"], "HRK")
+            clock.today.return_value = date(2024, 1, 1)
+            after = currency_catalog()
+            self.assertEqual(infer_currency_from_country("HR")["code"], "EUR")
+        before_croatia = next(country for country in before["countries"] if country["code"] == "HR")
+        after_croatia = next(country for country in after["countries"] if country["code"] == "HR")
+        self.assertEqual(before_croatia["currencies"], ["HRK"])
+        self.assertEqual(after_croatia["currencies"], ["EUR"])
+
+    def test_currency_catalog_api_matches_backend(self):
+        app = FastAPI()
+        app.include_router(router, prefix="/api/v1")
+        with TestClient(app) as client:
+            response = client.get("/api/v1/currency-options")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), currency_catalog())
+
+    def test_onboard_and_invoice_api_use_same_currency(self):
+        app = FastAPI()
+        app.include_router(router, prefix="/api/v1")
+        app.include_router(billing_router, prefix="/api/v1")
+        app.dependency_overrides[require_super_admin_role] = lambda: {"role": "super_admin", "email": "admin@example.test"}
+        app.dependency_overrides[get_current_user] = lambda: {"role": "admin", "hospital_id": "currency-test-clinic"}
+        with patch("routes.billing.settings.USE_MOCK_DATA", True), TestClient(app) as client:
+            response = client.post("/api/v1/super-admin/onboard-hospital", json={
+                "id": "currency-test-clinic", "name": "Clinic",
+                "country": "Brazil", "doctor_name": "Doctor",
+                "doctor_email": "doctor@example.test", "doctor_consultation_fee": 100,
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["hospital"]["currency"], "BRL")
+            invoice = client.post("/api/v1/consultation-invoices", json={
+                "id": "currency-test-invoice",
+                "patientId": "patient", "patientName": "Patient", "doctorName": "Doctor",
+                "amount": 100, "description": "Consultation",
+            })
+            self.assertEqual(invoice.status_code, 200, invoice.text)
+            self.assertEqual(invoice.json()["currency"], "BRL")
+            self.assertEqual(invoice.json()["hospital_id"], "currency-test-clinic")
+            duplicate = client.post("/api/v1/consultation-invoices", json={
+                "id": "currency-test-invoice", "patientId": "patient",
+                "patientName": "Patient", "doctorName": "Doctor",
+                "amount": 200, "description": "Consultation",
+            })
+            self.assertEqual(duplicate.status_code, 409)
 
     def test_format_currency(self):
         self.assertEqual(format_currency(750, "INR", "₹"), "₹750")
@@ -90,6 +159,7 @@ class TestCurrencyLocationResolution(unittest.TestCase):
             "id": unique_id,
             "name": "Manhattan Integrative Care",
             "country": "United States",
+            "holidayCalendar": {"countryId": "usa", "languageCode": "en"},
             "state": "New York",
             "city": "New York",
             "doctor_name": "Dr. Sarah Jenkins",
@@ -102,15 +172,47 @@ class TestCurrencyLocationResolution(unittest.TestCase):
             self.assertEqual(tenant.get("currency"), "USD")
             self.assertEqual(tenant.get("currencySymbol"), "$")
         finally:
-            from services.hospital_service import HOSPITALS_FILE, get_all_hospitals, save_json
-
             hospitals = [h for h in get_all_hospitals() if h.get("id") != unique_id]
             save_json(HOSPITALS_FILE, hospitals)
 
-            from services.doctor_service import DOCTORS_FILE, get_all_doctors
-
             doctors = [d for d in get_all_doctors() if d.get("hospitalId") != unique_id]
             save_json(DOCTORS_FILE, doctors)
+
+class TestFacilityCurrencyUpdates(unittest.IsolatedAsyncioTestCase):
+    async def test_country_update_recalculates_automatic_currency_and_preserves_address(self):
+        hospital = {
+            "id": "clinic", "currency": "INR", "currencySymbol": "₹", "currencyOverride": None,
+            "contact": {"address": {"country": "India", "city": "Delhi"}},
+        }
+        with patch("routes.hospital._exact_hospital", return_value=hospital), \
+             patch("routes.hospital.save_hospital"):
+            await update_hospital_details_endpoint("clinic", {"contact": {"address": {"country": "Japan"}}}, {})
+        self.assertEqual(hospital["currency"], "JPY")
+        self.assertEqual(hospital["contact"]["address"]["city"], "Delhi")
+
+    async def test_legacy_currency_is_preserved_and_direct_currency_write_rejected(self):
+        hospital = {
+            "id": "legacy", "currency": "USD", "currencySymbol": "$",
+            "contact": {"address": {"country": "India"}},
+        }
+        with patch("routes.hospital._exact_hospital", return_value=hospital), \
+             patch("routes.hospital.save_hospital"):
+            await update_hospital_details_endpoint("legacy", {"contact": {"address": {"city": "Delhi"}}}, {})
+            self.assertEqual(hospital["currency"], "USD")
+            with self.assertRaises(HTTPException):
+                await update_hospital_details_endpoint("legacy", {"currency": "EUR"}, {})
+
+    async def test_override_can_be_set_and_cleared(self):
+        hospital = {
+            "id": "clinic", "currency": "INR", "currencySymbol": "₹", "currencyOverride": None,
+            "contact": {"address": {"country": "India"}},
+        }
+        with patch("routes.hospital._exact_hospital", return_value=hospital), \
+             patch("routes.hospital.save_hospital"):
+            await update_hospital_details_endpoint("clinic", {"currencyOverride": "USD"}, {})
+            self.assertEqual(hospital["currency"], "USD")
+            await update_hospital_details_endpoint("clinic", {"currencyOverride": None}, {})
+            self.assertEqual(hospital["currency"], "INR")
 
 
 if __name__ == "__main__":

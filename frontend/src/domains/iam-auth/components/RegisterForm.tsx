@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PhoneInput from "../../../shared/forms/PhoneInput";
 import { TermsPrivacyModal } from "../../patient-engagement";
 import {
@@ -7,7 +7,9 @@ import {
   THEME_GRADIENTS,
 } from "../../../core/config";
 import { MOCK_ACCOUNTS } from "../../../mocks";
+import { combineFullName } from "../../../shared/utils/format";
 import { validateEmail, validateFullName, validatePhone } from "../../../shared/utils/validation";
+import { loadCurrencyCatalog, type CurrencyCatalog } from "../../../core/api/currencyCatalog";
 
 export interface RegisterFormData {
   name: string;
@@ -20,6 +22,7 @@ export interface RegisterFormData {
   street: string;
   city: string;
   pincode: string;
+  countryCode: string;
   upi: string;
   card: string;
 }
@@ -44,6 +47,9 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
   const [regStreet, setRegStreet]         = useState("");
   const [regCity, setRegCity]             = useState("");
   const [regPincode, setRegPincode]       = useState("");
+  const [regCountryCode, setRegCountryCode] = useState("");
+  const [countries, setCountries] = useState<CurrencyCatalog["countries"]>([]);
+  const [countryError, setCountryError] = useState<string | null>(null);
   const [regUpi, setRegUpi]               = useState("");
   const [regCard, setRegCard]             = useState("");
 
@@ -51,6 +57,14 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
   const [agreedToTerms, setAgreedToTerms]       = useState(false);
   const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
   const [error, setError]                       = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadCurrencyCatalog(controller.signal).then((catalog) => setCountries(catalog.countries)).catch((err: unknown) => {
+      if (!controller.signal.aborted) setCountryError(err instanceof Error ? err.message : "Country list unavailable.");
+    });
+    return () => controller.abort();
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,6 +116,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
       street: regStreet.trim(),
       city: regCity.trim(),
       pincode: regPincode.trim(),
+      countryCode: regCountryCode,
       upi: regUpi.trim(),
       card: regCard.trim(),
     });
@@ -178,7 +193,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               onChange={(e) => {
                 const val = e.target.value;
                 setRegFirstName(val);
-                setRegName([val, regMiddleName, regLastName].filter(Boolean).join(" ").trim());
+                setRegName(combineFullName(val, regMiddleName, regLastName));
               }}
               className={`w-full mt-0.5 rounded-xl border px-3 py-2 text-xs outline-none transition-all ${
                 regFirstName && regFirstName.trim().length < 2
@@ -200,7 +215,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               onChange={(e) => {
                 const val = e.target.value;
                 setRegMiddleName(val);
-                setRegName([regFirstName, val, regLastName].filter(Boolean).join(" ").trim());
+                setRegName(combineFullName(regFirstName, val, regLastName));
               }}
               className="w-full mt-0.5 rounded-xl border border-stone-200 bg-stone-50 focus:bg-white focus:ring-2 focus:ring-emerald-500 px-3 py-2 text-xs outline-none transition-all"
             />
@@ -216,7 +231,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               onChange={(e) => {
                 const val = e.target.value;
                 setRegLastName(val);
-                setRegName([regFirstName, regMiddleName, val].filter(Boolean).join(" ").trim());
+                setRegName(combineFullName(regFirstName, regMiddleName, val));
               }}
               className={`w-full mt-0.5 rounded-xl border px-3 py-2 text-xs outline-none transition-all ${
                 regLastName && regLastName.trim().length < 2
@@ -290,6 +305,15 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
         {/* Delivery Address fields */}
         <div className="pt-2 border-t border-stone-100 space-y-2">
           <p className="text-[10px] font-extrabold text-stone-500 uppercase tracking-wider">Default Delivery Address</p>
+          <label htmlFor="patient-country" className="text-[10px] font-bold text-stone-500">Country (optional, for currency suggestion)</label>
+          <select id="patient-country" value={regCountryCode} onChange={(e) => setRegCountryCode(e.target.value)}
+            className="w-full rounded-xl border border-stone-200 px-3 py-1.5 text-xs bg-stone-50">
+            <option value="">Not specified</option>
+            {countries.map((country) => (
+              <option key={country.code} value={country.code}>{country.name}</option>
+            ))}
+          </select>
+          {countryError && <p role="alert" className="text-xs text-red-700">{countryError}</p>}
           <div>
             <input
               type="text"
@@ -314,12 +338,12 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
                 value={regPincode}
                 onChange={(e) => setRegPincode(e.target.value)}
                 className={`w-full rounded-xl border px-3 py-1.5 text-xs outline-none ${
-                  regPincode && !/^\d{6}$/.test(regPincode)
+                  regCountryCode === "IN" && regPincode && !/^\d{6}$/.test(regPincode)
                     ? "border-red-400 bg-red-50/50"
                     : "border-stone-200 bg-stone-50 focus:bg-white focus:ring-2 focus:ring-emerald-500"
                 }`}
               />
-              {regPincode && !/^\d{6}$/.test(regPincode) && (
+              {regCountryCode === "IN" && regPincode && !/^\d{6}$/.test(regPincode) && (
                 <p className="text-[9px] text-red-500 font-semibold mt-0.5">Must be 6 digits</p>
               )}
             </div>

@@ -7,6 +7,7 @@ from core.security import create_access_token
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from routes import scheduling
+from services.continuity_service import resolve_patient_doctor_continuity
 
 
 class TestMultiDoctorScheduling(unittest.TestCase):
@@ -67,20 +68,21 @@ class TestMultiDoctorScheduling(unittest.TestCase):
             {"id": "unassigned-record"},
         ]
         users = (
-            ({"role": "admin", "hospital_id": "default"}, ["default-record"]),
-            ({"role": "staff", "hospital_id": "default", "permissions": ["appointments.read"]}, ["default-record"]),
-            ({"role": "admin", "hospital_id": "clinic-b"}, ["other-record"]),
-            ({"role": "patient", "id": "patient-a", "hospital_id": "default"}, ["default-record"]),
-            ({"role": "admin"}, []),
+            ({"role": "admin", "hospital_id": "default"}, 200, ["default-record"]),
+            ({"role": "staff", "hospital_id": "default", "permissions": ["appointments.read"]}, 200, ["default-record"]),
+            ({"role": "admin", "hospital_id": "clinic-b"}, 200, ["other-record"]),
+            ({"role": "patient", "id": "patient-a", "hospital_id": "default"}, 200, ["default-record"]),
+            ({"role": "admin"}, 403, None),
         )
         with patch.object(scheduling, "fetch_appointments_from_supabase", return_value=appointments), \
              patch.object(scheduling, "save_appointment"):
-            for user, expected in users:
+            for user, expected_status, expected in users:
                 with self.subTest(user=user):
                     headers = {"Authorization": "Bearer " + create_access_token(user), "X-Hospital-ID": "clinic-b"}
                     response = self.client.get("/appointments", headers=headers)
-                    self.assertEqual(response.status_code, 200)
-                    self.assertEqual([item["id"] for item in response.json()], expected)
+                    self.assertEqual(response.status_code, expected_status)
+                    if expected is not None:
+                        self.assertEqual([item["id"] for item in response.json()], expected)
 
     def block(self, doctor_id="doctor-a", **overrides):
         return self.client.post("/blocked-dates", headers=self.headers, json=[{
@@ -323,7 +325,6 @@ class TestMultiDoctorScheduling(unittest.TestCase):
         self.assertEqual(resolve.call_args.kwargs["patient_identifier"], "")
 
     def test_confirmed_booking_is_not_treating_doctor_history_until_consultation(self):
-        from services.continuity_service import resolve_patient_doctor_continuity
         history = [{"id": "history", "hospitalId": "clinic-a", "doctorId": "doctor-a",
                     "patientEmail": "patient@example.test", "date": "2026-11-01",
                     "time": "10:00", "status": "Confirmed"}]

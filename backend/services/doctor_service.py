@@ -5,6 +5,7 @@ Supports 1 to N doctors per hospital with dynamic practitioner resolution.
 """
 
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +16,11 @@ logger = logging.getLogger("doctor_service")
 
 DOCTORS_FILE = "doctors.json"
 _roster_lock = InterProcessLock("doctor_roster.lock")
+
+
+def validate_doctor_hospital_assignment(updates: dict[str, Any]) -> None:
+    if "hospitalId" in updates or "hospital_id" in updates:
+        raise ValueError("Doctor hospital assignment cannot be changed here.")
 
 
 def get_all_doctors() -> list[dict[str, Any]]:
@@ -109,8 +115,6 @@ def create_doctor(data: dict[str, Any]) -> dict[str, Any]:
     hospital_id = data.get("hospital_id") or data.get("hospitalId")
     if not hospital_id:
         raise ValueError("hospital_id is required to create a doctor.")
-
-    import uuid
 
     doc_id = data.get("id") or f"doc-{uuid.uuid4().hex}"
     record = {

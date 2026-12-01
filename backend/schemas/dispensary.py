@@ -9,6 +9,23 @@ class RestockRequest(BaseModel):
     qty: int = Field(default=10, ge=1, le=1000)
 
 
+class PartnerInventoryRow(BaseModel):
+    hospital_id: str = Field(strict=True)
+    id: str = Field(strict=True)
+    name: str = Field(strict=True)
+    potency: str = Field(strict=True)
+    formulation: str = Field(strict=True)
+    price_inr: float = Field(strict=True, ge=0, allow_inf_nan=False)
+    category: str = Field(strict=True)
+    stock_qty: int = Field(strict=True, ge=0)
+    reorder_qty: int = Field(strict=True, ge=0)
+    supplier: str = Field(strict=True)
+    last_restocked: str | None = None
+    expiry_date: str | None = None
+    batch_number: str = Field(strict=True)
+    is_active: bool = Field(strict=True)
+
+
 class UpdateInventoryItemRequest(BaseModel):
     name: str | None = None
     potency: str | None = None

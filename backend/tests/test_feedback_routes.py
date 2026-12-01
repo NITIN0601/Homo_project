@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from core.security import create_access_token
 from main import app
+from services.feedback_service import FeedbackStorageUnavailable
 
 
 class TestTenantScopedFeedbackRoutes(unittest.TestCase):
@@ -89,8 +90,6 @@ class TestTenantScopedFeedbackRoutes(unittest.TestCase):
         fetch_feedback.assert_awaited_once_with("clinic-a")
 
     def test_storage_errors_are_reported_as_service_unavailable(self):
-        from services.feedback_service import FeedbackStorageUnavailable
-
         with patch(
             "routes.feedback._active_hospital",
             return_value={"features": {"enableFollowupFeedback": True}},

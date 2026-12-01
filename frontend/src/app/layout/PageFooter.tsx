@@ -56,6 +56,14 @@ const PageFooter: React.FC = () => {
     );
   }
 
+  if (activePage === "admin-dashboard" && authUser?.role === "staff") {
+    return (
+      <footer className="mt-12 border-t border-stone-200 py-5 text-xs text-stone-500" aria-label="Staff workspace footer">
+        <strong>{hospitalName}</strong> · Staff Workspace
+      </footer>
+    );
+  }
+
   // 2. Dedicated Doctor / Hospital Admin Console Footer
   if (activePage === "admin-dashboard" || authUser?.role === "admin") {
     return (

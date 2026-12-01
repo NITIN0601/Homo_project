@@ -631,3 +631,241 @@
 {"trace_id": "trc-ea2b7ecc35e7", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-29T05:50:07.231617+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-a/google-reviews", "status_code": 503, "duration_ms": 0.59, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
 {"trace_id": "trc-d2b83166d637", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-29T05:50:07.233864+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-a/google-reviews", "status_code": 404, "duration_ms": 0.5, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
 {"trace_id": "trc-8c6f96352ae6", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-29T05:50:07.235881+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-b/google-reviews", "status_code": 404, "duration_ms": 0.71, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-6ba2a160fef1", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T04:10:47.319881+00:00", "method": "GET", "path": "/api/v1/hospitals", "status_code": 200, "duration_ms": 65.39, "user_id": "anonymous", "user_role": "public", "client_ip": "127.0.0.1"}
+{"trace_id": "trc-2ea43fafdc67", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T04:10:47.789770+00:00", "method": "GET", "path": "/api/v1/hospitals", "status_code": 200, "duration_ms": 2.59, "user_id": "anonymous", "user_role": "public", "client_ip": "127.0.0.1"}
+{"trace_id": "trc-f102eac6eeee", "request_id": "ed2b2441-b3a7-4416-b3a3-71bd8b24dfa0", "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T04:10:57.148284+00:00", "method": "GET", "path": "/api/v1/geo/detect", "status_code": 200, "duration_ms": 3.58, "user_id": "anonymous", "user_role": "public", "client_ip": "127.0.0.1"}
+{"trace_id": "trc-08728e7d7ffe", "request_id": "f2d79a34-10ee-4b0c-b53b-4853a5cc746f", "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T04:10:57.148695+00:00", "method": "GET", "path": "/api/v1/hospitals", "status_code": 200, "duration_ms": 2.63, "user_id": "anonymous", "user_role": "public", "client_ip": "127.0.0.1"}
+{"trace_id": "trc-6af295fca6fd", "request_id": "8ea1cae5-af2f-45d4-b54e-9960bf9bb0e7", "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T04:10:57.152993+00:00", "method": "GET", "path": "/api/v1/geo/detect", "status_code": 200, "duration_ms": 2.37, "user_id": "anonymous", "user_role": "public", "client_ip": "127.0.0.1"}
+{"trace_id": "trc-b5c20c86276d", "request_id": "013266c4-bf26-40ba-8ed2-f69fd313db44", "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T04:10:57.153288+00:00", "method": "GET", "path": "/api/v1/hospitals", "status_code": 200, "duration_ms": 2.22, "user_id": "anonymous", "user_role": "public", "client_ip": "127.0.0.1"}
+{"action": "VISIT_SUMMARY_RECORDED", "resource_type": "visit_summary", "resource_id": "patient-a", "actor": "patient-a", "hospital_id": "default", "timestamp": "2026-11-30T14:27:08.584608+00:00", "details": {}}
+{"action": "VISIT_SUMMARY_RECORDED", "resource_type": "visit_summary", "resource_id": "patient-a", "actor": "patient-a", "hospital_id": "default", "timestamp": "2026-11-30T18:27:50.798693+00:00", "details": {}}
+{"trace_id": "trc-f69ce01f17f7", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:27:51.048212+00:00", "method": "GET", "path": "/api/v1/patient-records", "status_code": 401, "duration_ms": 23.99, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-068969d41096", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:27:51.063357+00:00", "method": "GET", "path": "/api/v1/consultation-invoices", "status_code": 200, "duration_ms": 7.13, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-5cc985ccf743", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:27:51.065917+00:00", "method": "GET", "path": "/api/v1/orders", "status_code": 200, "duration_ms": 1.1, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-6672dbc92330", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:29:10.984100+00:00", "method": "GET", "path": "/api/v1/patient-records", "status_code": 401, "duration_ms": 23.26, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-fd73e5e402c0", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:29:10.999442+00:00", "method": "GET", "path": "/api/v1/consultation-invoices", "status_code": 200, "duration_ms": 7.25, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-d69ed8acfd67", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:29:11.002211+00:00", "method": "GET", "path": "/api/v1/orders", "status_code": 200, "duration_ms": 1.06, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-74cce8dc2b41", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:30:27.124175+00:00", "method": "GET", "path": "/api/v1/patient-records", "status_code": 401, "duration_ms": 23.85, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-98b6790c2adb", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:30:27.138864+00:00", "method": "GET", "path": "/api/v1/consultation-invoices", "status_code": 200, "duration_ms": 6.65, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-c6529093e0dd", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:30:27.141198+00:00", "method": "GET", "path": "/api/v1/orders", "status_code": 200, "duration_ms": 0.91, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-68c8848b74dc", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.590037+00:00", "method": "GET", "path": "/api/v1/feedback", "status_code": 403, "duration_ms": 48.18, "user_id": "admin-a", "user_role": "admin", "client_ip": "testclient"}
+{"trace_id": "trc-aa2f5416c33e", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.593712+00:00", "method": "GET", "path": "/api/v1/feedback", "status_code": 200, "duration_ms": 0.71, "user_id": "admin-a", "user_role": "admin", "client_ip": "testclient"}
+{"trace_id": "trc-574820d785b4", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.597561+00:00", "method": "POST", "path": "/api/v1/feedback", "status_code": 422, "duration_ms": 1.95, "user_id": "patient-a", "user_role": "patient", "client_ip": "testclient"}
+{"trace_id": "trc-e4c109392399", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.600673+00:00", "method": "POST", "path": "/api/v1/feedback", "status_code": 201, "duration_ms": 1.13, "user_id": "patient-a", "user_role": "patient", "client_ip": "testclient"}
+{"trace_id": "trc-725f0f3447ea", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.603337+00:00", "method": "POST", "path": "/api/v1/feedback", "status_code": 503, "duration_ms": 1.03, "user_id": "patient-a", "user_role": "patient", "client_ip": "testclient"}
+{"trace_id": "trc-e5fb00939e99", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.607504+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-b/google-reviews", "status_code": 200, "duration_ms": 1.96, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-64aa7da3aadc", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.610322+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-a/google-reviews", "status_code": 503, "duration_ms": 0.97, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-fc60bdd72855", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.613040+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-a/google-reviews", "status_code": 404, "duration_ms": 0.7, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-3db6f6a953da", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:38:44.615323+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-b/google-reviews", "status_code": 404, "duration_ms": 0.67, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-a25c4d45c72a", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.431962+00:00", "method": "GET", "path": "/api/v1/feedback", "status_code": 403, "duration_ms": 44.63, "user_id": "admin-a", "user_role": "admin", "client_ip": "testclient"}
+{"trace_id": "trc-ec069b7bfda1", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.435238+00:00", "method": "GET", "path": "/api/v1/feedback", "status_code": 200, "duration_ms": 0.66, "user_id": "admin-a", "user_role": "admin", "client_ip": "testclient"}
+{"trace_id": "trc-75b5b6e6389c", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.437959+00:00", "method": "POST", "path": "/api/v1/feedback", "status_code": 422, "duration_ms": 1.34, "user_id": "patient-a", "user_role": "patient", "client_ip": "testclient"}
+{"trace_id": "trc-40a285419e51", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.440437+00:00", "method": "POST", "path": "/api/v1/feedback", "status_code": 201, "duration_ms": 1.06, "user_id": "patient-a", "user_role": "patient", "client_ip": "testclient"}
+{"trace_id": "trc-411e167b21ee", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.442681+00:00", "method": "POST", "path": "/api/v1/feedback", "status_code": 503, "duration_ms": 0.84, "user_id": "patient-a", "user_role": "patient", "client_ip": "testclient"}
+{"trace_id": "trc-fe281101e92c", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.445801+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-b/google-reviews", "status_code": 200, "duration_ms": 1.62, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-aa7b3b374996", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.448115+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-a/google-reviews", "status_code": 503, "duration_ms": 0.89, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-cb597000a240", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.449960+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-a/google-reviews", "status_code": 404, "duration_ms": 0.46, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"trace_id": "trc-e7b8e398cddd", "request_id": null, "session_id": "sess-anonymous", "hospital_id": "default", "timestamp": "2026-11-30T18:39:40.451554+00:00", "method": "GET", "path": "/api/v1/hospitals/clinic-b/google-reviews", "status_code": 404, "duration_ms": 0.5, "user_id": "anonymous", "user_role": "public", "client_ip": "testclient"}
+{"test_id": 0, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 1, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 3, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 8, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 9, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 4, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 14, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 13, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 17, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 18, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 19, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 20, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 21, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 22, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 23, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 24, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 2, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 26, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 5, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 28, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 29, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 30, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 6, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 32, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 33, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 34, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 35, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 7, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 11, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 12, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 10, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 40, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 15, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 42, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 43, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 44, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 16, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 46, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 47, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 48, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 49, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 41, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 25, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 27, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 36, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 45, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 37, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 38, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 39, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 31, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"action": "CRASH_REPORT_INGESTED", "incident_id": "inc-test-999", "request_id": null, "error_name": "TypeError", "route": "/patients/view", "source": "RootErrorBoundary", "user_action": "report_and_reload", "timestamp": "2026-11-15T00:00:00Z"}
+{"test_id": 0, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 3, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 7, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 11, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 2, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 14, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 15, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 16, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 17, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 18, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 19, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 20, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 21, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 22, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 23, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 1, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 25, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 26, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 27, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 4, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 29, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 30, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 31, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 5, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 33, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 8, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 6, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 9, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 37, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 12, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 10, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 40, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 41, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 42, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 43, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 44, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 45, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 46, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 47, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 48, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 13, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 32, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 24, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 34, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 35, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 36, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 28, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 38, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 39, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 49, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"action": "CRASH_REPORT_INGESTED", "incident_id": "inc-test-999", "request_id": null, "error_name": "TypeError", "route": "/patients/view", "source": "RootErrorBoundary", "user_action": "report_and_reload", "timestamp": "2026-11-15T00:00:00Z"}
+{"test_id": 0, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 1, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 5, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 3, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 12, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 4, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 15, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 16, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 17, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 18, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 19, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 20, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 21, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 22, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 23, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 2, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 25, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 26, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 27, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 28, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 29, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 7, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 31, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 32, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 33, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 6, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 8, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 9, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 11, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 10, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 39, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 13, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 41, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 42, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 43, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 44, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 45, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 46, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 47, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 48, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 49, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 14, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 34, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 24, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 35, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 36, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 37, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 40, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 30, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 38, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"action": "CRASH_REPORT_INGESTED", "incident_id": "inc-test-999", "request_id": null, "error_name": "TypeError", "route": "/patients/view", "source": "RootErrorBoundary", "user_action": "report_and_reload", "timestamp": "2026-11-15T00:00:00Z"}
+{"test_id": 0, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 4, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 8, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 12, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 13, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 14, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 15, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 16, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 17, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 18, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 19, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 1, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 21, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 22, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 23, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 24, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 2, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 26, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 27, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 28, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 29, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 30, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 5, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 3, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 6, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 34, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 9, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 7, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 10, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 38, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 39, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 40, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 41, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 42, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 43, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 44, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 45, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 46, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 47, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 11, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 49, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 32, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 33, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 25, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 35, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 36, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 37, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 20, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 48, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}
+{"test_id": 31, "action": "CONCURRENT_TEST", "timestamp": "2026-11-09T00:00:00Z"}

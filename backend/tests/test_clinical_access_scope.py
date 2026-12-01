@@ -1,7 +1,7 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
-from core.security import get_current_user
+from core.security import create_access_token, get_current_user
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from routes.clinical_records import router
@@ -70,18 +70,32 @@ class TestClinicalAccessScope(unittest.TestCase):
             fetch.assert_not_called()
 
     def test_patient_cannot_write_visit_or_access_another_patient(self):
-        with patch("routes.clinical_records.verify_access_token", return_value={"role": "patient", "id": "patient-a"}), \
+        with patch("routes.clinical_records.settings.USE_MOCK_DATA", True), \
+             patch("routes.clinical_records.verify_access_token", return_value={"role": "patient", "id": "patient-a"}), \
              patch("routes.clinical_records.save_visit_summary") as save:
             response = self.client.post("/visit-summaries", headers={"Authorization": "Bearer valid"}, json={"patientId": "patient-a"})
             self.assertEqual(response.status_code, 403)
             save.assert_not_called()
 
-    def test_missing_patient_file_does_not_create_placeholder_in_real_mode(self):
+    def test_scoped_staff_with_manage_permission_can_write_synthetic_visit(self):
+        user = {"role": "staff", "id": "staff-a", "hospital_id": "clinic-a",
+                "permissions": ["clinical.records.manage"]}
+        with patch("routes.clinical_records.settings.USE_MOCK_DATA", True), \
+             patch("routes.clinical_records.verify_access_token", return_value=user), \
+             patch("routes.clinical_records.get_patient_medical_file", return_value={"hospitalId": "clinic-a"}), \
+             patch("routes.clinical_records.save_visit_summary", return_value={}) as save, \
+             patch("routes.clinical_records.record_clinical_audit_event"):
+            response = self.client.post("/visit-summaries", headers={"Authorization": "Bearer valid"}, json={"patientId": "patient-a"})
+            self.assertEqual(response.status_code, 200)
+            save.assert_called_once()
+
+    def test_patient_timeline_is_unavailable_without_durable_storage(self):
         with patch("routes.clinical_records.settings.USE_MOCK_DATA", False), \
              patch("routes.clinical_records.verify_access_token", return_value={"role": "patient", "id": "patient-a"}), \
-             patch("services.data_store.get_all_visit_summaries", return_value={}):
+             patch("routes.clinical_records.get_patient_medical_file") as fetch:
             response = self.client.get("/patients/patient-a/visits", headers={"Authorization": "Bearer valid"})
-            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.status_code, 503)
+            fetch.assert_not_called()
 
     def test_real_recordings_and_prescription_upload_are_unavailable(self):
         self.user["permissions"] = ["clinical.records.read", "clinical.records.manage"]
@@ -105,6 +119,32 @@ class TestClinicalAccessScope(unittest.TestCase):
              patch("routes.clinical_records.fetch_patient_records") as fetch:
             self.assertEqual(self.client.get("/patient-records").status_code, 503)
             fetch.assert_not_called()
+
+    def test_clinical_token_verification_uses_the_canonical_verifier(self):
+        patient = {"id": "patient-a", "role": "patient"}
+        valid = create_access_token(patient)
+        expired = create_access_token(patient, expires_minutes=-1)
+        pending = create_access_token({**patient, "mfa_pending": True})
+        records = [{"patient_id": "patient-a"}, {"patient_id": "patient-b"}]
+        with patch("routes.clinical_records.settings.USE_MOCK_DATA", True), \
+             patch("core.security.is_token_revoked", return_value=False) as revoked, \
+             patch("routes.clinical_records.fetch_patient_records", new_callable=AsyncMock, return_value=records):
+            for case, token in (("invalid", "invalid"), ("tampered", valid + "x"),
+                                ("expired", expired), ("mfa_pending", pending)):
+                with self.subTest(case=case):
+                    headers = {"Authorization": f"Bearer {token}"}
+                    self.assertEqual(self.client.get("/patient-records", headers=headers).status_code, 401)
+                    self.assertEqual(self.client.post("/prescriptions/upload", headers=headers).status_code, 401)
+
+            headers = {"Authorization": f"Bearer {valid}"}
+            response = self.client.get("/patient-records", headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["records"], [records[0]])
+            self.assertEqual(self.client.post("/prescriptions/upload", headers=headers).status_code, 503)
+
+            revoked.return_value = True
+            self.assertEqual(self.client.get("/patient-records", headers=headers).status_code, 401)
+            self.assertEqual(self.client.post("/prescriptions/upload", headers=headers).status_code, 401)
 
 
 if __name__ == "__main__":

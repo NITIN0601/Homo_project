@@ -29,6 +29,7 @@ const PRIMARY_DOCTOR: HospitalDoctor = {
 
 export const AGASTYA_TENANT: HospitalTenantConfig = {
   id: "agastya",
+  holidayCalendar: { countryId: "indian", languageCode: "en" },
   slug: "agastya",
   domain: "agastyahomoeo.com",
   subdomains: ["agastya"],

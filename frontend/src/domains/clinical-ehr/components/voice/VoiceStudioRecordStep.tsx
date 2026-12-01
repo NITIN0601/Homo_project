@@ -43,7 +43,7 @@ export const VoiceStudioRecordStep: React.FC<VoiceStudioRecordStepProps> = ({
               <span>🌐</span> Target Consultation Language:
             </label>
             <p className="text-[11px] text-stone-500 mt-0.5">
-              Doctor can explicitly pick language for <strong>highest acoustic precision</strong>, or allow Auto-Detect.
+              Select a language for the fixed sample. No language is detected from audio.
             </p>
           </div>
           <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
@@ -51,7 +51,7 @@ export const VoiceStudioRecordStep: React.FC<VoiceStudioRecordStepProps> = ({
               ? "text-emerald-800 bg-emerald-100 border border-emerald-300"
               : "text-amber-800 bg-amber-100 border border-amber-300"
           }`}>
-            {isExplicitMode ? "⚡ Precision Mode: Explicit Conditioning" : "🔍 Scanning Mode: Auto-Detect Head"}
+            {isExplicitMode ? "Selected sample language" : "Default English sample"}
           </span>
         </div>
 
@@ -87,12 +87,11 @@ export const VoiceStudioRecordStep: React.FC<VoiceStudioRecordStepProps> = ({
           <div>
             {isExplicitMode ? (
               <p>
-                <strong className="text-purple-900 font-bold">Optimal Result Guaranteed:</strong> By explicitly selecting{" "}
-                <strong className="text-stone-900 underline">{LANGUAGE_LABELS[selectedLanguage]}</strong>, VoiceStudio bypasses the 30-second language identification head and conditions its acoustic beam search directly on {LANGUAGE_LABELS[selectedLanguage]} phonetics. This lowers Word Error Rate (WER) by ~40% and reduces latency (RTF &lt; 0.22).
+                The demo will show a fixed {LANGUAGE_LABELS[selectedLanguage]} sample; it does not analyze audio.
               </p>
             ) : (
               <p>
-                <strong className="text-stone-800 font-bold">Auto-Detect Active:</strong> VoiceStudio will scan the initial 30 seconds of conversation audio to classify the dialect before transcribing.
+                The default sample is English; no audio or language detection is performed.
               </p>
             )}
           </div>
@@ -119,10 +118,10 @@ export const VoiceStudioRecordStep: React.FC<VoiceStudioRecordStepProps> = ({
           </p>
           <p className="text-xs text-stone-400 mt-1">
             {isRecording
-              ? `Recording doctor-patient consultation in [${LANGUAGE_LABELS[selectedLanguage] || selectedLanguage}]…`
+              ? "Demo timer running; the microphone is not used."
               : audioBlob
-              ? "Audio conversation captured & ready for VoiceStudio"
-              : `Click below to begin dictating consultation in ${LANGUAGE_LABELS[selectedLanguage] || selectedLanguage}`}
+              ? "Demo input ready; it will not be transcribed."
+              : "Start the demo timer or select a synthetic file."}
           </p>
         </div>
 
@@ -132,14 +131,14 @@ export const VoiceStudioRecordStep: React.FC<VoiceStudioRecordStepProps> = ({
               onClick={startRecording}
               className="px-6 py-3 rounded-2xl bg-purple-600 hover:bg-purple-500 text-white font-extrabold text-xs shadow-lg transition-all active:scale-95 cursor-pointer flex items-center gap-2"
             >
-              <span>▶</span> Start Consultation Recording
+              <span>▶</span> Start Demo Timer
             </button>
           ) : (
             <button
               onClick={stopRecording}
               className="px-6 py-3 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-extrabold text-xs shadow-lg transition-all active:scale-95 cursor-pointer flex items-center gap-2 animate-bounce"
             >
-              <span>⏹</span> End Recording
+              <span>⏹</span> Stop Demo Timer
             </button>
           )}
 
@@ -148,7 +147,7 @@ export const VoiceStudioRecordStep: React.FC<VoiceStudioRecordStepProps> = ({
             onClick={() => fileInputRef.current?.click()}
             className="px-4 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-stone-200 font-bold text-xs transition-all cursor-pointer border border-white/10 flex items-center gap-1.5"
           >
-            <span>📁</span> Upload Audio File
+            <span>📁</span> Select Synthetic Audio File
           </button>
           <input
             ref={fileInputRef}
@@ -169,8 +168,8 @@ export const VoiceStudioRecordStep: React.FC<VoiceStudioRecordStepProps> = ({
       {/* Action Button to Transcribe */}
       <div className="flex justify-between items-center pt-2">
         <div className="flex items-center gap-2 text-xs text-stone-400">
-          <span>Engine:</span>
-          <code className="bg-stone-100 px-1.5 py-0.5 rounded text-stone-600 font-mono">localhost:3900</code>
+          <span>Output:</span>
+          <code className="bg-stone-100 px-1.5 py-0.5 rounded text-stone-600 font-mono">local synthetic sample</code>
         </div>
         <button
           onClick={processWithVoiceStudio}
@@ -181,7 +180,7 @@ export const VoiceStudioRecordStep: React.FC<VoiceStudioRecordStepProps> = ({
               : "bg-purple-900 hover:bg-purple-950 text-white active:scale-95 cursor-pointer"
           }`}
         >
-          <span>⚡</span> Process Audio via VoiceStudio ({LANGUAGE_LABELS[selectedLanguage] || selectedLanguage}) →
+          <span>⚡</span> Show Synthetic Sample →
         </button>
       </div>
     </div>

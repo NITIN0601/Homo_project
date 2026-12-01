@@ -18,7 +18,7 @@ BUSINESS_TIMEZONE = "Asia/Kolkata"
 
 # Path to Service Account JSON
 CREDENTIALS_PATH = settings.GOOGLE_APPLICATION_CREDENTIALS
-CALENDAR_ID = settings.GOOGLE_CALENDAR_ID
+APPOINTMENTS_CALENDAR_ID = settings.GOOGLE_APPOINTMENTS_CALENDAR_ID
 
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 
@@ -81,7 +81,7 @@ async def create_google_calendar_event(
     """
     Inserts an event into Google Calendar with sendUpdates='all'.
     """
-    target_cal_id = calendar_id or CALENDAR_ID
+    target_cal_id = calendar_id or APPOINTMENTS_CALENDAR_ID
     sum_text = summary or f"Homoeopathy Consultation — {settings.HOSPITAL_NAME}"
     doc_display = doctor_name or settings.DOCTOR_SHORT_NAME
     doc_mail = doctor_email or settings.DOCTOR_EMAIL
@@ -130,6 +130,13 @@ async def create_google_calendar_event(
             "send_updates": "all",
             "html_link": f"https://calendar.google.com/calendar/r/eventedit?text={summary}",
             "message": "Google Calendar event simulated (sendUpdates='all' ready). Deploy credentials.json to connect directly.",
+        }
+
+    if not target_cal_id:
+        return {
+            "success": False,
+            "error": "Google appointment calendar is not configured.",
+            "code": "CALENDAR_NOT_CONFIGURED",
         }
 
     try:

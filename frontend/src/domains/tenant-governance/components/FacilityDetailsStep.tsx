@@ -7,7 +7,10 @@ interface FacilityDetailsStepProps extends StepProps {
   handleTimezoneChange: (tz: string) => void;
   handleResetTimezoneToAuto: () => void;
   detectedTz: { timeZone: string; matchedLocation: string };
-  detectedCurrency: { code: string; symbol: string; name: string };
+  detectedCurrency: { code: string; symbol: string; name: string } | null;
+  currencyOptions: { code: string; name: string }[];
+  countries: { code: string; name: string }[];
+  currencyError: string | null;
   activeTimezoneDetails: { timeZone: string; label: string; offset: string };
   slugError: string | null;
   isEditing?: boolean;
@@ -21,6 +24,9 @@ export const FacilityDetailsStep: React.FC<FacilityDetailsStepProps> = ({
   handleResetTimezoneToAuto,
   detectedTz,
   detectedCurrency,
+  currencyOptions,
+  countries,
+  currencyError,
   activeTimezoneDetails,
   slugError,
   isEditing = false,
@@ -160,15 +166,7 @@ export const FacilityDetailsStep: React.FC<FacilityDetailsStepProps> = ({
             className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2 text-xs bg-stone-50 focus:bg-white outline-none"
           />
           <datalist id="country-suggestions">
-            <option value="India" />
-            <option value="United States" />
-            <option value="United Kingdom" />
-            <option value="United Arab Emirates" />
-            <option value="Singapore" />
-            <option value="Australia" />
-            <option value="Canada" />
-            <option value="Germany" />
-            <option value="France" />
+            {countries.map((country) => <option key={country.code} value={country.name} />)}
           </datalist>
         </div>
         <div>
@@ -202,6 +200,33 @@ export const FacilityDetailsStep: React.FC<FacilityDetailsStepProps> = ({
             placeholder="e.g. 560003"
             className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2 text-xs bg-stone-50 focus:bg-white outline-none"
           />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label htmlFor="holiday-country-id" className="text-[10px] font-bold text-stone-600 uppercase">Google holiday feed override (optional)</label>
+          <input id="holiday-country-id" list="holiday-feeds" pattern="[A-Za-z0-9-]+" maxLength={50} value={form.holidayCountryId}
+            onChange={(e) => updateField("holidayCountryId", e.target.value)}
+            placeholder="Automatic from facility country"
+            className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2 text-xs bg-white" />
+          <datalist id="holiday-feeds">
+            <option value="indian">India</option>
+            <option value="usa">United States</option>
+            <option value="uk">United Kingdom</option>
+            <option value="australian">Australia</option>
+            <option value="canadian">Canada</option>
+            <option value="german">Germany</option>
+            <option value="french">France</option>
+            <option value="singapore">Singapore</option>
+          </datalist>
+          <p className="mt-1 text-[10px] text-stone-500">Leave blank to use the facility country. For an unsupported country, enter a verified Google feed ID.</p>
+        </div>
+        <div>
+          <label htmlFor="holiday-language" className="text-[10px] font-bold text-stone-600 uppercase">Holiday feed language code *</label>
+          <input id="holiday-language" required pattern="[A-Za-z0-9-]+" maxLength={20} value={form.holidayLanguageCode}
+            onChange={(e) => updateField("holidayLanguageCode", e.target.value)}
+            className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2 text-xs bg-white" />
         </div>
       </div>
 
@@ -297,13 +322,25 @@ export const FacilityDetailsStep: React.FC<FacilityDetailsStepProps> = ({
           <div>
             <span className="font-bold text-emerald-950">Local Billing Currency:</span>{" "}
             <span className="font-mono font-bold text-emerald-900 bg-white px-2 py-0.5 rounded border border-emerald-300">
-              {detectedCurrency.name} ({detectedCurrency.symbol})
+              {detectedCurrency ? `${detectedCurrency.name} (${detectedCurrency.code})` : "Select an override"}
             </span>
           </div>
         </div>
         <p className="text-[11px] text-emerald-800">
-          Inferred automatically from <strong>{form.country || "facility origin"}</strong>. All consultation fees and medicine prices use this currency.
+          Suggested from <strong>{form.country || "facility origin"}</strong>. Existing invoices are not changed.
         </p>
+      </div>
+      <div>
+        <label htmlFor="currency-override" className="text-[10px] font-bold text-stone-600 uppercase">
+          Facility currency override
+        </label>
+        <select id="currency-override" value={form.currencyOverride} onChange={(e) => updateField("currencyOverride", e.target.value)}
+          className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2 text-xs bg-white">
+          <option value="">Automatic from country</option>
+          {currencyOptions.map((currency) => <option key={currency.code} value={currency.code}>{currency.code} — {currency.name}</option>)}
+        </select>
+        {currencyError && <p role="alert" className="text-xs text-rose-700">Currency lookup failed: {currencyError}</p>}
+        {!detectedCurrency && !currencyError && <p className="text-xs text-amber-700">Select an override if the country is unknown or has multiple currencies.</p>}
       </div>
     </div>
   );

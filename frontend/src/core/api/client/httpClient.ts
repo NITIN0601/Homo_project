@@ -12,6 +12,18 @@ export interface RequestOptions extends RequestInit {
   signal?: AbortSignal;
 }
 
+export class ApiError extends Error {
+  readonly status: number;
+  readonly requestId: string;
+
+  constructor(message: string, status: number, requestId: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.requestId = requestId;
+  }
+}
+
 export function generateIdempotencyKey(): string {
   return `idem_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 9)}`;
 }
@@ -70,10 +82,7 @@ export async function coreFetch<T>(base: string, path: string, options?: Request
 
         const errorDetails = await res.json().catch(() => null);
         const message = errorDetails?.detail || errorDetails?.message || `API ${path} failed: ${res.status} ${res.statusText} [ref: ${requestId}]`;
-        const err = new Error(message);
-        (err as any).requestId = requestId;
-        (err as any).status = res.status;
-        throw err;
+        throw new ApiError(message, res.status, requestId);
       }
 
       return res.json() as Promise<T>;
@@ -82,6 +91,7 @@ export async function coreFetch<T>(base: string, path: string, options?: Request
       if (err instanceof DOMException && err.name === "AbortError") {
         throw err;
       }
+      if (err instanceof ApiError || options?.signal?.aborted) throw err;
       lastError = err instanceof Error ? err : new Error(String(err));
       if (attempt < maxRetries) {
         attempt++;

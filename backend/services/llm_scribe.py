@@ -26,9 +26,7 @@ Output ONLY a raw valid JSON object. No markdown backticks."""
 
 def sanitize_patient_context(transcript: str, patient_name: str | None) -> str:
     """
-    Context Leak Prevention:
-    Redacts phone numbers, email addresses, and direct identifiers
-    so patient PII is never transmitted to third-party model providers.
+    Redact some direct identifiers; this is not sufficient to authorize provider egress.
     """
     clean = transcript
     if patient_name and patient_name.strip():
@@ -42,7 +40,12 @@ def sanitize_patient_context(transcript: str, patient_name: str | None) -> str:
     return clean
 
 
+def _reject_legacy_provider_call() -> None:
+    raise RuntimeError("Legacy clinical AI provider calls are disabled pending secure integration.")
+
+
 async def structure_with_gemini(transcript: str, api_key: str, model: str = "gemini-2.5-flash") -> str:
+    _reject_legacy_provider_call()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     payload = {
         "contents": [{"role": "user", "parts": [{"text": f"Transcript:\n{transcript}"}]}],
@@ -57,6 +60,7 @@ async def structure_with_gemini(transcript: str, api_key: str, model: str = "gem
 
 
 async def structure_with_groq(transcript: str, api_key: str, model: str = "llama-3.3-70b-versatile") -> str:
+    _reject_legacy_provider_call()
     url = "https://api.groq.com/openai/v1/chat/completions"
     payload = {
         "model": model,
@@ -78,6 +82,7 @@ async def structure_with_groq(transcript: str, api_key: str, model: str = "llama
 async def structure_with_ollama(
     transcript: str, endpoint: str = "http://127.0.0.1:11434", model: str = "llama3.3"
 ) -> str:
+    _reject_legacy_provider_call()
     url = f"{endpoint.rstrip('/')}/api/chat"
     payload = {
         "model": model,
@@ -96,6 +101,7 @@ async def structure_with_ollama(
 
 
 async def structure_with_openai(transcript: str, api_key: str, model: str = "gpt-4o") -> str:
+    _reject_legacy_provider_call()
     url = "https://api.openai.com/v1/chat/completions"
     payload = {
         "model": model,
@@ -115,6 +121,7 @@ async def structure_with_openai(transcript: str, api_key: str, model: str = "gpt
 
 
 async def structure_with_anthropic(transcript: str, api_key: str, model: str = "claude-3-5-sonnet-20241022") -> str:
+    _reject_legacy_provider_call()
     url = "https://api.anthropic.com/v1/messages"
     payload = {
         "model": model,
@@ -186,7 +193,7 @@ async def execute_scribe_pipeline(
 
 
 async def parse_clinical_text_to_case_analysis(
-    text: str, provider: str = "gemini", model: str | None = None, api_key: str | None = None
+    text: str, provider: str = "gemini", model: str | None = None
 ) -> dict[str, Any]:
     """Return synthetic demo output without sending the supplied text to a model."""
     if not settings.USE_MOCK_DATA:

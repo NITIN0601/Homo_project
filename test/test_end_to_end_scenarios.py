@@ -22,8 +22,12 @@ Scenarios Covered:
 14. Dispensary Inventory Management & Pharmacy Batch Purchase Order Dispatch
 """
 
+import random
 import sys
+import time
 import unittest
+import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -34,19 +38,14 @@ if str(BACKEND_DIR) not in sys.path:
 from core.security import create_access_token, verify_access_token
 from fastapi.testclient import TestClient
 from main import app
+from services.auth_service import _OTP_CACHE
+from services.data_store import APPOINTMENTS_FILE, INVENTORY_FILE, INVOICES_FILE, load_json, save_json
 from services.payment_validator import PaymentValidator
 
 
 class TestEndToEndClinicalScenarios(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from services.data_store import (
-            APPOINTMENTS_FILE,
-            INVENTORY_FILE,
-            INVOICES_FILE,
-            load_json,
-        )
-
         cls._orig_appointments = load_json(APPOINTMENTS_FILE, default=[])
         cls._orig_inventory = load_json(INVENTORY_FILE, default=[])
         cls._orig_invoices = load_json(INVOICES_FILE, default=[])
@@ -82,13 +81,6 @@ class TestEndToEndClinicalScenarios(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        from services.data_store import (
-            APPOINTMENTS_FILE,
-            INVENTORY_FILE,
-            INVOICES_FILE,
-            save_json,
-        )
-
         save_json(APPOINTMENTS_FILE, cls._orig_appointments)
         save_json(INVENTORY_FILE, cls._orig_inventory)
         save_json(INVOICES_FILE, cls._orig_invoices)
@@ -105,7 +97,6 @@ class TestEndToEndClinicalScenarios(unittest.TestCase):
         self.assertTrue(otp_res.json().get("success"))
 
         # Verify with valid code
-        from services.auth_service import _OTP_CACHE
         valid_otp = _OTP_CACHE.get("john@agastyahomoeo.com", {}).get("otp", "123456")
         verify_res = self.client.post("/api/v1/auth/verify-otp", json={
             "email": "john@agastyahomoeo.com",
@@ -144,9 +135,6 @@ class TestEndToEndClinicalScenarios(unittest.TestCase):
 
     def test_scenario_03_appointment_booking_and_concurrency_guard(self):
         """Scenario 3: Patient can reserve an available consultation slot, with double-booking prevention."""
-        import time
-        import random
-        from datetime import datetime, timedelta
         unique_ts = int(time.time() * 1000000) + random.randint(1000, 999999)
         day_offset = (unique_ts % 5000) + 120
         minute_offset = random.randint(10, 50)
@@ -235,8 +223,6 @@ class TestEndToEndClinicalScenarios(unittest.TestCase):
 
     def test_scenario_07_doctor_appointment_lifecycle(self):
         """Scenario 7: Doctor manages appointment lifecycle (transitions status, creates new, cancels)."""
-        import time
-        import uuid
         t_ms = int(time.time() * 1000)
         suffix = uuid.uuid4().hex[:6]
         apt_id = f"apt-e2e-{t_ms}-{suffix}"

@@ -1,110 +1,37 @@
 /**
- * ─── Dynamic Indian Festivals & Google Calendar Public Feed Service ──────────
+ * ─── Public Holiday & Google Calendar Feed Service ───────────────────────────
  *
- * Dynamically queries Indian holidays and festivals with 24h client-side caching
- * and built-in offline static Indian holidays fallback to ensure zero UI freezes.
+ * Queries each clinic's configured public holiday feed with 24h client-side caching.
  */
 
 import { USE_MOCK_DATA } from "../../../core/config";
+import { apiFetch } from "../../../core/api/client/httpClient";
+import type { HospitalTenantConfig } from "../../../core/types/tenant";
 
 export interface DynamicHoliday {
   date: string; // "YYYY-MM-DD"
   name: string;
-  type: "national" | "festival" | "state";
+  type: "national" | "festival" | "state" | "public";
   emoji?: string;
   description?: string;
   source: string;
   calendarId?: string;
 }
 
-export const GOOGLE_CALENDAR_ID = "en.indian#holiday@group.v.calendar.google.com";
-const CACHE_PREFIX = "ehr_dynamic_holidays_v5_";
+const CACHE_PREFIX = "ehr_dynamic_holidays_v7";
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 // In-memory cache
-const memoryCache = new Map<number, DynamicHoliday[]>();
+const memoryCache = new Map<string, { timestamp: number; holidays: DynamicHoliday[] }>();
+const cacheGenerations = new Map<string, number>();
 
-// ─── Standardized Cultural Emoji Dictionary for Indian Festivals & Holidays ───
-export const HOLIDAY_EMOJI_DICT: Record<string, string> = {
-  // Harvest & Winter
-  "bhogi": "🔥",
-  "lohri": "🔥",
-  "makar sankranti": "🪁",
-  "pongal": "🪁",
-  "sankranti": "🪁",
-  "vasant panchami": "🛐",
-  "basant panchami": "🛐",
+type HolidayTenant = Pick<HospitalTenantConfig, "id" | "holidayCalendar"> & { country?: string };
 
-  // National & Gazetted
-  "republic day": "🇮🇳",
-  "independence day": "🇮🇳",
-  "gandhi jayanti": "🕊️",
-  "ambedkar": "📜",
-
-  // Hindu Festivals & Observances
-  "maha shivaratri": "🥛",
-  "shivaratri": "🥛",
-  "holika dahan": "🔥",
-  "chhoti holi": "🔥",
-  "holi": "🎨",
-  "ugadi": "🌿",
-  "gudi padwa": "🌿",
-  "rama navami": "👑",
-  "ram navami": "👑",
-  "buddha purnima": "🪷",
-  "jagannath": "🛕",
-  "ratha yatra": "🛕",
-  "raksha bandhan": "👫",
-  "rakhi": "👫",
-  "krishna janmashtami": "👑",
-  "janmashtami": "👑",
-  "ganesh chaturthi": "🐘",
-  "vinayaka": "🐘",
-  "maha navami": "🔱",
-  "durga puja": "🔱",
-  "dussehra": "🏹",
-  "dasara": "🏹",
-  "vijayadashami": "🏹",
-  "karwa chauth": "🌕",
-  "naraka chaturdashi": "🪔",
-  "diwali": "🪔",
-  "deepavali": "🪔",
-  "govardhan": "👫",
-  "bhai dooj": "👫",
-  "chhath puja": "☀️",
-  "chhath": "☀️",
-
-  // Islamic Holidays
-  "eid al-fitr": "🌙",
-  "ramadan": "🌙",
-  "eid al-adha": "🐑",
-  "bakrid": "🐑",
-  "muharram": "🛐",
-  "ashura": "🛐",
-  "milad un-nabi": "🕌",
-  "id-e-milad": "🕌",
-
-  // Christian Holidays
-  "good friday": "✝️",
-  "easter": "🥚",
-  "christmas": "🎄",
-
-  // Sikh Holidays
-  "guru nanak": "🪯",
-
-  // State Holidays
-  "rajyotsava": "💛",
-};
-
-export function mapEmoji(name: string): string {
-  const n = name.toLowerCase();
-  for (const [key, emoji] of Object.entries(HOLIDAY_EMOJI_DICT)) {
-    if (n.includes(key)) return emoji;
-  }
-  return "✨";
+function getHolidayCacheKey(tenant: HolidayTenant, year: number): string {
+  return JSON.stringify([CACHE_PREFIX, tenant.id, tenant.country, tenant.holidayCalendar?.countryId, tenant.holidayCalendar?.languageCode, year]);
 }
 
-/** Built-in guaranteed Indian Public Holidays and Festivals by year */
+/** Built-in Indian holidays remain available as an offline fallback for India deployments. */
 function getStaticIndianHolidays(year: number): DynamicHoliday[] {
   return [
     { date: `${year}-01-13`, name: "Bhogi / Lohri", type: "festival", emoji: "🔥", source: "static_seed" },
@@ -144,22 +71,35 @@ function getStaticIndianHolidays(year: number): DynamicHoliday[] {
 }
 
 /**
- * Fetch Indian holidays dynamically for a given year.
+ * Fetch configured public holidays dynamically for a given year.
  */
-export async function fetchIndianHolidays(year: number): Promise<DynamicHoliday[]> {
-  if (USE_MOCK_DATA) return getStaticIndianHolidays(year);
+export async function fetchPublicHolidays(tenant: HolidayTenant, year: number, signal?: AbortSignal): Promise<DynamicHoliday[]> {
+  const calendar = tenant.holidayCalendar;
+  if (USE_MOCK_DATA) {
+    const countryId = calendar?.countryId;
+    const isIndianAddress = ["india", "bharat", "in"].includes((tenant.country || "").trim().toLowerCase());
+    if ((countryId === "indian" || (!countryId && isIndianAddress)) && (calendar?.languageCode || "en") === "en" && year === 2026) {
+      return getStaticIndianHolidays(year);
+    }
+    throw new Error("Demo holiday data is only available for the Indian 2026 calendar.");
+  }
+  const cacheKey = getHolidayCacheKey(tenant, year);
+  const generation = cacheGenerations.get(cacheKey) ?? 0;
+  signal?.throwIfAborted();
+
   // 1. Check in-memory cache
-  if (memoryCache.has(year)) {
-    return memoryCache.get(year)!;
+  const memory = memoryCache.get(cacheKey);
+  if (memory && Date.now() - memory.timestamp < CACHE_TTL_MS) {
+    return memory.holidays;
   }
 
   // 2. Check localStorage cache
   try {
-    const cachedItem = typeof window !== "undefined" ? localStorage.getItem(`${CACHE_PREFIX}${year}`) : null;
+    const cachedItem = typeof window !== "undefined" ? localStorage.getItem(cacheKey) : null;
     if (cachedItem) {
       const parsed = JSON.parse(cachedItem);
-      if (Date.now() - parsed.timestamp < CACHE_TTL_MS && Array.isArray(parsed.holidays) && parsed.holidays.length > 0) {
-        memoryCache.set(year, parsed.holidays);
+      if (Date.now() - parsed.timestamp < CACHE_TTL_MS && Array.isArray(parsed.holidays)) {
+        memoryCache.set(cacheKey, { timestamp: parsed.timestamp, holidays: parsed.holidays });
         return parsed.holidays;
       }
     }
@@ -167,37 +107,23 @@ export async function fetchIndianHolidays(year: number): Promise<DynamicHoliday[
     // Ignore localStorage errors
   }
 
-  // 3. Try Relative Endpoint (FastAPI proxy via Vite)
-  try {
-    const backendUrl = `/api/calendar/holidays?year=${year}`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000);
-    const resp = await fetch(backendUrl, { signal: controller.signal });
-    clearTimeout(timeoutId);
-
-    if (resp.ok) {
-      const data = await resp.json();
-      if (Array.isArray(data.holidays) && data.holidays.length > 0) {
-        saveCache(year, data.holidays);
-        return data.holidays;
-      }
-    }
-  } catch {
-    // Fallback to static seed
-  }
-
-  // 4. Default to guaranteed static Indian holidays
-  const staticHolidays = getStaticIndianHolidays(year);
-  saveCache(year, staticHolidays);
-  return staticHolidays;
+  const data = await apiFetch<{ holidays: DynamicHoliday[] }>(`/calendar/holidays?year=${year}`, {
+    headers: { "X-Tenant-ID": tenant.id, "X-Hospital-ID": tenant.id },
+    ...(signal ? { signal } : {}),
+  });
+  signal?.throwIfAborted();
+  if (!Array.isArray(data.holidays)) throw new Error("Invalid holiday data received from the server.");
+  if ((cacheGenerations.get(cacheKey) ?? 0) === generation) saveCache(tenant, year, data.holidays);
+  return data.holidays;
 }
 
-function saveCache(year: number, holidays: DynamicHoliday[]) {
-  memoryCache.set(year, holidays);
+function saveCache(tenant: HolidayTenant, year: number, holidays: DynamicHoliday[]) {
+  const cacheKey = getHolidayCacheKey(tenant, year);
+  memoryCache.set(cacheKey, { timestamp: Date.now(), holidays });
   if (typeof window !== "undefined") {
     try {
       localStorage.setItem(
-        `${CACHE_PREFIX}${year}`,
+        cacheKey,
         JSON.stringify({
           timestamp: Date.now(),
           holidays,
@@ -205,6 +131,20 @@ function saveCache(year: number, holidays: DynamicHoliday[]) {
       );
     } catch {
       // Ignore storage quota
+    }
+  }
+
+}
+
+export function clearHolidayCache(tenant: HolidayTenant, year: number): void {
+  const cacheKey = getHolidayCacheKey(tenant, year);
+  cacheGenerations.set(cacheKey, (cacheGenerations.get(cacheKey) ?? 0) + 1);
+  memoryCache.delete(cacheKey);
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(cacheKey);
+    } catch {
+      // Ignore unavailable browser storage
     }
   }
 }

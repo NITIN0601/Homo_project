@@ -13,22 +13,8 @@ export interface AuthResponse {
   profile: UserProfile;
 }
 
-/**
- * Strips clinical PHI fields from profile before persisting to localStorage (HIPAA compliance)
- */
-function sanitizeProfileForStorage(profile: UserProfile): Partial<UserProfile> {
-  if (!profile) return profile;
-  const { bloodGroup, knownAllergies, medicalHistoryTags, ...safeProfile } = profile as any;
-  return safeProfile;
-}
-
-function persistAuthSession(token: string, profile: UserProfile): void {
+function persistAuthSession(token: string): void {
   tokenStorage.setToken(token);
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.setItem(STORAGE_KEYS.AUTH_PROFILE, JSON.stringify(sanitizeProfileForStorage(profile)));
-    } catch {}
-  }
 }
 
 export const authService = {
@@ -43,7 +29,7 @@ export const authService = {
         }),
       });
       if (res.token) {
-        persistAuthSession(res.token, res.profile);
+        persistAuthSession(res.token);
       }
       return res;
     }
@@ -58,19 +44,19 @@ export const authService = {
       headers: { Authorization: `Bearer ${challengeToken}` },
     });
     if (res.token) {
-      persistAuthSession(res.token, res.profile);
+      persistAuthSession(res.token);
     }
     return res;
   },
 
-  register: async (userData: { name: string; first_name?: string; middle_name?: string; last_name?: string; email: string; password: string; role?: string; phone?: string; hospital_id?: string }): Promise<{ token: string; profile: UserProfile }> => {
+  register: async (userData: { name: string; first_name?: string; middle_name?: string; last_name?: string; email: string; password: string; role?: string; phone?: string; hospital_id?: string; countryCode?: string }): Promise<{ token: string; profile: UserProfile }> => {
     if (USE) {
       const res = await apiFetch<{ status: string; token: string; profile: UserProfile }>("/auth/register", {
         method: "POST",
         body: JSON.stringify(userData),
       });
       if (res.token) {
-        persistAuthSession(res.token, res.profile);
+        persistAuthSession(res.token);
       }
       return res;
     }
@@ -105,7 +91,7 @@ export const authService = {
       body: JSON.stringify({ token, password }),
     });
     if (res.token) {
-      persistAuthSession(res.token, res.profile);
+      persistAuthSession(res.token);
     }
     return res;
   },
@@ -117,7 +103,7 @@ export const authService = {
         body: JSON.stringify(payload),
       });
       if (res.token) {
-        persistAuthSession(res.token, res.profile);
+        persistAuthSession(res.token);
       }
       return res;
     }
@@ -141,7 +127,7 @@ export const authService = {
         body: JSON.stringify(payload),
       });
       if (res.token) {
-        persistAuthSession(res.token, res.profile);
+        persistAuthSession(res.token);
       }
       return res;
     }
@@ -161,6 +147,20 @@ export const authService = {
   verifyOtp: async (email: string, otp: string): Promise<{ valid: boolean }> => {
     if (USE) return apiFetch("/auth/verify-otp", { method: "POST", body: JSON.stringify({ email, otp }) });
     return { valid: otp === "123456" }; // mock: any 6-digit code works in demo
+  },
+
+  getSession: async (signal?: AbortSignal): Promise<UserProfile> => {
+    const res = await apiFetch<{ profile: UserProfile }>("/auth/session", { signal, retries: 0 });
+    const profile = res?.profile;
+    if (
+      !profile || typeof profile.id !== "string" || !profile.id ||
+      typeof profile.name !== "string" || typeof profile.email !== "string" ||
+      typeof profile.initials !== "string" ||
+      !["patient", "admin", "staff", "super_admin"].includes(profile.role)
+    ) {
+      throw new Error("The server returned an invalid session identity.");
+    }
+    return profile;
   },
 
   refresh: async (): Promise<{ token: string } | null> => {

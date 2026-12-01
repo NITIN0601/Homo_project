@@ -350,17 +350,20 @@ def save_whatsapp_config(config: dict[str, Any]) -> dict[str, Any]:
 ORDERS_FILE = "orders_sync.json"
 
 
-def get_all_orders() -> list[dict[str, Any]]:
-    return load_json(ORDERS_FILE, default=[])
+class OrderAlreadyExistsError(ValueError):
+    """Raised when an order ID is already in use."""
+
+
+def get_all_orders(*, use_cache: bool = True) -> list[dict[str, Any]]:
+    return load_json(ORDERS_FILE, default=[], use_cache=use_cache)
 
 
 def save_order(order: dict[str, Any]) -> list[dict[str, Any]]:
-    """Generic atomic upsert for orders — reuses the atomic write pattern."""
-    current = get_all_orders()
-    idx = next((i for i, o in enumerate(current) if o.get("id") == order.get("id")), -1)
-    if idx >= 0:
-        current[idx] = {**current[idx], **order}
-    else:
+    """Insert an order without allowing an existing ID to be overwritten."""
+    with InterProcessLock("orders-create.lock"):
+        current = get_all_orders(use_cache=False)
+        if any(existing.get("id") == order.get("id") for existing in current):
+            raise OrderAlreadyExistsError("Order ID already exists.")
         current.insert(0, order)
-    save_json(ORDERS_FILE, current)
+        save_json(ORDERS_FILE, current)
     return current

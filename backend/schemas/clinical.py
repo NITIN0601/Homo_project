@@ -3,11 +3,21 @@ Clinical Records, AI Scribe & Repertorization Request Schemas.
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from schemas.case_record import HomeopathicCaseRecord
+
+
+class AIProviderMetadata(BaseModel):
+    id: Literal["gemini", "groq", "openai", "anthropic", "ollama"]
+    name: str
+    available: Literal[False] = False
+
+
+class AIProviderCatalog(BaseModel):
+    providers: list[AIProviderMetadata]
 
 
 class TextParseRequest(BaseModel):
@@ -16,7 +26,6 @@ class TextParseRequest(BaseModel):
     model: str | None = Field(
         default=None, description="Specific model name (e.g. gemini-2.5-flash, llama-3.3-70b-versatile)"
     )
-    api_key: str | None = Field(default=None, description="Optional custom user API key for BYOK")
     patient_name: str | None = Field(default="Anonymous Consultation", description="Patient identifier")
 
 

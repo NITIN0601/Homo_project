@@ -1,53 +1,25 @@
 import { describe, it, expect } from "vitest";
-import { inferCurrencyFromCountry, formatCurrency, SUPPORTED_CURRENCIES } from "../domains/billing-finance/utils/currency";
+import { currencyAmountFitsPrecision, formatCurrency } from "../shared/utils/currency";
+import { countryCurrency, loadCurrencyCatalog } from "../core/api/currencyCatalog";
 import { formatINR } from "../shared/utils/format";
 import * as timezone from "../core/timezone";
 
 describe("Location-Based Currency Resolution & Modular Timezone", () => {
-  describe("inferCurrencyFromCountry", () => {
-    it("resolves India to INR (₹)", () => {
-      const curr = inferCurrencyFromCountry("India");
-      expect(curr.code).toBe("INR");
-      expect(curr.symbol).toBe("₹");
-      expect(curr.name).toBe("Indian Rupee (INR)");
+  describe("Babel currency catalog", () => {
+    it("resolves countries beyond the old demo list and uses the same aliases as the backend", async () => {
+      const catalog = await loadCurrencyCatalog();
+      expect(countryCurrency(catalog, "Brazil")?.code).toBe("BRL");
+      expect(countryCurrency(catalog, "BRA")?.code).toBe("BRL");
+      expect(countryCurrency(catalog, "United States")?.code).toBe("USD");
+      expect(countryCurrency(catalog, "UK")?.code).toBe("GBP");
     });
 
-    it("resolves United States, USA, US to USD ($)", () => {
-      expect(inferCurrencyFromCountry("United States").code).toBe("USD");
-      expect(inferCurrencyFromCountry("USA").code).toBe("USD");
-      expect(inferCurrencyFromCountry("U.S.A.").code).toBe("USD");
-      expect(inferCurrencyFromCountry("US").symbol).toBe("$");
-    });
-
-    it("resolves United Kingdom, UK, Great Britain to GBP (£)", () => {
-      expect(inferCurrencyFromCountry("United Kingdom").code).toBe("GBP");
-      expect(inferCurrencyFromCountry("UK").symbol).toBe("£");
-      expect(inferCurrencyFromCountry("England").code).toBe("GBP");
-    });
-
-    it("resolves United Arab Emirates and Dubai to AED", () => {
-      expect(inferCurrencyFromCountry("United Arab Emirates").code).toBe("AED");
-      expect(inferCurrencyFromCountry("UAE").code).toBe("AED");
-      expect(inferCurrencyFromCountry("Dubai").symbol).toBe("AED");
-    });
-
-    it("resolves Eurozone countries to EUR (€)", () => {
-      expect(inferCurrencyFromCountry("Germany").code).toBe("EUR");
-      expect(inferCurrencyFromCountry("France").symbol).toBe("€");
-      expect(inferCurrencyFromCountry("Netherlands").code).toBe("EUR");
-      expect(inferCurrencyFromCountry("Ireland").symbol).toBe("€");
-    });
-
-    it("resolves Canada, Australia, Singapore correctly", () => {
-      expect(inferCurrencyFromCountry("Canada").code).toBe("CAD");
-      expect(inferCurrencyFromCountry("Australia").code).toBe("AUD");
-      expect(inferCurrencyFromCountry("Singapore").code).toBe("SGD");
-    });
-
-    it("falls back to default INR when country is unknown or empty", () => {
-      expect(inferCurrencyFromCountry("").code).toBe("INR");
-      expect(inferCurrencyFromCountry(undefined).code).toBe("INR");
-      expect(inferCurrencyFromCountry("Unknown Land").code).toBe("INR");
+    it("requires a selection for an unknown or multiple-currency country", async () => {
+      const catalog = await loadCurrencyCatalog();
+      expect(countryCurrency(catalog, "")).toBeNull();
+      expect(countryCurrency(catalog, "Unknown Land")).toBeNull();
+      expect(countryCurrency(catalog, "BT")).toBeNull();
+      expect(countryCurrency(catalog, "PA")).toBeNull();
     });
   });
 
@@ -70,6 +42,13 @@ describe("Location-Based Currency Resolution & Modular Timezone", () => {
     it("formats INR with Indian rupee symbol", () => {
       const formatted = formatCurrency(1500, "INR", "₹");
       expect(formatted).toBe("₹1,500");
+    });
+
+    it("retains the currency's standard fractional precision", () => {
+      expect(formatCurrency(1.234, "KWD", "KWD")).toContain("1.234");
+      expect(currencyAmountFitsPrecision(0.0000001, 2)).toBe(false);
+      expect(currencyAmountFitsPrecision(1.234, 3)).toBe(true);
+      expect(currencyAmountFitsPrecision(1.5, 0)).toBe(false);
     });
 
     it("formatINR backward-compatible helper works as expected", () => {

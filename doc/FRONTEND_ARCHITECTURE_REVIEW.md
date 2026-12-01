@@ -3,6 +3,8 @@
 **Reviewed:** 2026-11-27
 **Overall status:** Domain-organized SPA; not an end-to-end or production-readiness certification.
 
+For the 2026-11-30 per-dashboard review (Super Admin, Admin, Patient), see [Frontend dashboard review](FRONTEND_DASHBOARD_REVIEW.md).
+
 ## Current structure
 
 The React/Vite application uses `frontend/src/app/`, `core/`, `domains/`, `shared/`, `mocks/`, `test/`, and `tests/`. Seven domain areas organize feature code; they do not imply independent deployment or complete feature isolation. `app/api/apiServiceFacade.ts` is an aggregation point, and domain service modules call shared API transport where wired. Some polling, mobile, upload, and provider paths bypass the common transport.
@@ -27,6 +29,7 @@ Later on 2026-11-29, the checkout, consultation-payment, and clinical-media dial
 ### Agastya UI review (2026-11-29)
 
 - The sticky header now uses an opaque white background instead of the shared 72%-opaque glass treatment, so scrolled content cannot reduce navigation contrast. Branding and controls wrap, and desktop primary navigation occupies a centered, wrapping second row.
+- The shared header uses a top-right profile menu button for signed-in users and sign-in for guests. Admins can reach billing and customization from the profile menu on mobile; the mobile appointments shortcut opens the admin schedule. Pharmacy navigation remains hidden while medicine ordering is disabled.
 - Demo reviews are explicitly fictional; live-review loading has a placeholder and provider failures remain errors. The sample and live carousels share manual, wrapping previous/next navigation.
 - These changes do not certify production readiness. Mobile/tablet viewport, keyboard/screen-reader, cross-browser/OS, slow-network, and deployed browser-to-API workflow checks remain required.
 
@@ -42,9 +45,9 @@ The selected release target is a synthetic demo, not a real-patient EHR deployme
 | Navigation | Readable sticky background, wrapping links, active-page announcement | Opaque centered header and patient `aria-current` implemented; viewport matrix pending |
 | All dashboard actions | Each button works locally or clearly states unavailable; no accidental real integrations | Not fully audited; admin mutations, messaging, AI and media paths still require checks |
 | Accessibility | Keyboard navigation, focus restoration, labels/errors, contrast, reduced motion and touch targets | Manual keyboard/screen-reader audit pending |
-| Responsive/browser support | No clipping at mobile/tablet/desktop sizes, zoom and landscape; supported browser versions documented | Chromium desktop walkthrough only; Safari/Firefox/mobile checks pending |
-| Performance | Measured loading/interaction budgets on throttled mobile; no polling storms or growing memory | Mobile measurements pending |
-| Hosting | Correct Agastya tenant, direct-route refresh, HTTPS, headers and immutable source revision | Local preview only; deployment verification pending |
+| Responsive/browser support | No clipping at mobile/tablet/desktop sizes, zoom and landscape; supported browser versions documented | Synthetic initial-render checks covered 22 routes at 320/390/768/1440 pixels in installed Chrome and Edge, Playwright Firefox and Playwright WebKit; six admin navigation destinations were exercised at 320/768/1440. Visit summary, admin billing and customization overflow on narrow screens. WebKit's local HTTP preview was blank because module requests were upgraded to HTTPS, while a temporary HTTPS preview loaded. Installed Safari, real devices, zoom, landscape, all actions and supported-version certification remain unverified. See the [remediation tracker](../STAFF_ENGINEERING_CODE_REVIEW.md#remediation-progress). |
+| Performance | Measured loading/interaction budgets on throttled mobile; no polling storms or growing memory | Warm local synthetic dashboard navigation meets the 200 ms p95 target for the measured paths; cold loads, connected APIs, production conditions and long-session stability remain open. |
+| Hosting | Correct Agastya tenant, direct-route refresh, HTTPS, headers, old-asset retention and consistent build artifacts | An update notice and Nginx cache configuration were added; synthetic two-build browser checks passed. The hosting platform is undecided; Nginx/CDN runtime behavior, atomic rollout, asset retention, rollback and API compatibility remain unverified. The current container replaces old assets. |
 | Regression checks | Build/typecheck, targeted tests, architecture checks and browser walkthrough | Automated checks pass for tested changes; not a full browser E2E certification |
 
 Sample bookings use only synthetic data and local browser persistence. They do not establish real clinic availability, policy consent, delivery, payment, or durable backend persistence. Other dashboard mutation paths may still call a backend; removing lifecycle polling is not a comprehensive network gate.
@@ -55,7 +58,7 @@ The booking UI is shared between demo and connected modes; there is no separate 
 
 - The event-stream and remote audit client targets are not registered backend contracts.
 - Tenant configuration has a double-prefixed client path and no matching route.
-- Generic clinical storage upload and image-hash caller paths do not match registered routes.
+- Generic clinical storage upload remains unregistered; hash registration now uses the matching authenticated route but does not upload media bytes.
 - Raw polling/mobile requests omit shared authentication and tenant context.
 - Billing client and backend permission/contract assumptions are inconsistent.
 
@@ -64,6 +67,8 @@ The [API guide](API_TESTING_GUIDE.md) and [wiring map](WIRING_AND_DATA_FLOW.md) 
 ## Detailed source findings
 
 The following source findings were recorded during the 2026-11-25 frontend review. No application source files were changed in the subsequent documentation-only update; provider, browser, and deployment behavior was not re-exercised on 2026-11-27. Treat them as source-level findings that require targeted regression tests, not proof that a live exploit or provider transmission occurred.
+
+Subsequent remediation removed browser-direct model providers and key entry, and attempts to remove legacy browser keys on application startup. Previously exposed keys still require rotation. Demo transcription now returns a local fixed sample without sending audio, while the separate evaluation harness can still make a VoiceStudio health-check GET and displays simulated metrics. Audio retention and deletion are not implemented. A server-owned, tenant-aware integration with consent, audit, retention, and deletion controls remains open. See the [remediation tracker](../STAFF_ENGINEERING_CODE_REVIEW.md#remediation-progress) for current status.
 
 | Priority | Finding | Source/effect | Required closure evidence |
 |---|---|---|---|
@@ -97,6 +102,29 @@ These are bounded local measurements, not current production capacity claims. Th
 | Targeted validation | 34 tests/build/typecheck/architecture check passed; lint had 74 warnings | Earlier 2026-11-25 run; the later 2026-11-27 architecture check failed on the cross-domain import |
 
 No payment, clinical upload, recording, or external model request was exercised in those measurements. They do not establish mobile performance, field INP, long-session memory stability, provider behavior, or production throughput.
+
+### Warm dashboard performance (local synthetic demo)
+
+The target is p95 below 200 ms from a navigation click until destination-specific data is readable, not merely a loading indicator. After warming each path, a Playwright-driven Chrome 158.0.8127.89 run used trusted UI clicks and browser timestamps; it waited for rendered data markers with at least 90% effective opacity and an additional animation frame. There were 30 measured transitions per destination and profile; p95 is the nearest-rank 29th sample. The local host was an Apple M4 Max. Desktop used a 1440×900 viewport without throttling. The 390×844 mobile emulation used 4× CPU slowdown, 150 ms network latency, 1.6 Mbps download and 0.75 Mbps upload. The demo build used synthetic local data; external HTTPS requests were blocked.
+
+| Destination | Desktop p95 (ms) | Mobile p95 (ms) |
+|---|---:|---:|
+| Admin overview | 31.2 | 42.5 |
+| Appointments | 31.8 | 33.1 |
+| Patients | 31.3 | 29.8 |
+| Inventory | 31.9 | 28.3 |
+| Customization | 32.1 | 28.1 |
+| Team (roles and member loaded) | 31.7 | 29.4 |
+| Calendar | 31.6 | 88.9 |
+| Billing | 31.6 | 28.8 |
+| Dispatches | 32.0 | 28.1 |
+| Patient records | 32.1 | 31.8 |
+| Staff read-only inventory | 31.9 | 29.5 |
+| Platform console | 31.7 | 40.4 |
+
+The patient records page's 400 ms fade was removed: a three-sample desktop pilot before the change had a 280.6 ms median and 281.1 ms maximum to reach the readability threshold. Repeated navigation in a previous throttled pilot queued requests for the 318,944-byte browser icon and patient records failed to warm within 60 seconds. The browser icon was replaced with a 1,853-byte, 32×32 version of the same logo; the full-size and Apple touch icons are unchanged. The final run reached its markers in all 720 measured transitions, without a recorded page crash or uncaught page error. It also recorded 232 aborted mobile favicon requests; the preview uses `Cache-Control: no-cache`, and deployed cache behavior remains to be verified.
+
+This is a bounded repeated-navigation check, not a guarantee against crashes. It does not measure cold starts, connected APIs or data transfer, authentication services, concurrent users, long-session memory, real devices, other browsers, patient portal sub-tabs or unimplemented staff workspaces. Production load tests, failure/recovery tests, field measurements and deployment-specific cache validation remain necessary.
 
 ## Extension guidance
 

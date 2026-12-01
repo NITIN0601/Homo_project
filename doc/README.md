@@ -22,6 +22,7 @@ Welcome to the technical documentation for **[Homo_project](https://github.com/N
 | **[13. Role-Aware Dashboard Customization](ROLE_AWARE_DASHBOARD_CUSTOMIZATION.md)** | Recommended role/capability model, dashboard presets for small clinics, medium clinics, and hospitals, current backend readiness, and implementation phases. | Product, Architects, Full-Stack Engineers |
 | **[Git Commit Grouping and Push Guide](GIT_PUSH_AND_COMMIT_GUIDE.md)** | Safe, worktree-independent staging and review practices. | All Developers |
 | **[API Testing Guide](API_TESTING_GUIDE.md)** | Safe synthetic-data API checks and known unsupported/unverified operations. | QA, Developers |
+| **[Backend Production-Readiness Review (2026-11-30)](BACKEND_PRODUCTION_READINESS_REVIEW.md)** | Current backend go/no-go review across Super Admin, Admin, and Patient dashboards: auth, tenancy, API wiring, persistence, performance, features, ops, tests, and docs sync. Detailed appendices in [backend-review/](backend-review/). | Engineering leadership, Backend, Security, Operations |
 | **[Backend Architecture Review](BACKEND_ARCHITECTURE_REVIEW.md)** | Backend readiness and risk review; re-validate findings against the current branch before action. | Backend, Security, Operations |
 | **[Frontend Architecture Review](FRONTEND_ARCHITECTURE_REVIEW.md)** | Frontend readiness, transport, state, and modularity review. | Frontend, QA, Product |
 

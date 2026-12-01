@@ -16,6 +16,7 @@ class TestGoogleReviewOnboarding(unittest.TestCase):
                 "id": "clinic-a",
                 "name": "Clinic A",
                 "domain": "Clinic-A.example.com.",
+                "holidayCalendar": {"countryId": "indian", "languageCode": "en"},
                 "google_review_url": "https://g.page/r/clinic-a/review",
                 "google_place_id": "place-clinic-a",
                 "doctor_name": "Dr. Clinic A",
@@ -39,6 +40,7 @@ class TestGoogleReviewOnboarding(unittest.TestCase):
                     "id": "clinic-a",
                     "name": "Clinic A",
                     "google_review_url": "http://example.test/review",
+                    "holidayCalendar": {"countryId": "indian", "languageCode": "en"},
                     "doctor_name": "Dr. Clinic A",
                     "doctor_email": "doctor@clinic-a.example",
                 }
@@ -51,6 +53,7 @@ class TestGoogleReviewOnboarding(unittest.TestCase):
                     "id": "clinic-a",
                     "name": "Clinic A",
                     "domain": "https://clinic-a.example.com/path",
+                    "holidayCalendar": {"countryId": "indian", "languageCode": "en"},
                     "doctor_name": "Dr. Clinic A",
                     "doctor_email": "doctor@clinic-a.example",
                 }
@@ -69,6 +72,7 @@ class TestTenantDomainOnboarding(unittest.IsolatedAsyncioTestCase):
                     "id": "clinic-a",
                     "name": "Clinic A",
                     "domain": "clinic-a.example.com",
+                    "holidayCalendar": {"countryId": "indian", "languageCode": "en"},
                 },
                 actor_email="admin@example.com",
             )
@@ -94,6 +98,7 @@ class TestTenantDomainOnboarding(unittest.IsolatedAsyncioTestCase):
                         "id": "clinic-a",
                         "name": "Clinic A",
                         "domain": "clinic-a.example.com",
+                        "holidayCalendar": {"countryId": "indian", "languageCode": "en"},
                     }
                 )
 
@@ -114,6 +119,7 @@ class TestTenantDomainOnboarding(unittest.IsolatedAsyncioTestCase):
                     "id": "clinic-a",
                     "name": "Clinic A",
                     "domain": "clinic-a.example.com",
+                    "holidayCalendar": {"countryId": "indian", "languageCode": "en"},
                 }
             )
 
@@ -149,6 +155,15 @@ class TestTenantDomainOnboarding(unittest.IsolatedAsyncioTestCase):
             ],
         ):
             self.assertIs(get_hospital_by_domain("clinic-a.example.com"), exact_hospital)
+
+    async def test_www_resolves_configured_domain_but_respects_exact_match(self):
+        clinic = {"id": "clinic-a", "domain": "clinic-a.example.com"}
+        www_clinic = {"id": "clinic-b", "domain": "www.clinic-a.example.com"}
+        with patch("services.hospital_service.get_all_hospitals", return_value=[clinic]):
+            self.assertIs(get_hospital_by_domain("WWW.CLINIC-A.EXAMPLE.COM."), clinic)
+            self.assertIsNone(get_hospital_by_domain("www.clinic-a.example.com.attacker.test"))
+        with patch("services.hospital_service.get_all_hospitals", return_value=[clinic, www_clinic]):
+            self.assertIs(get_hospital_by_domain("www.clinic-a.example.com"), www_clinic)
 
     async def test_slug_subdomain_does_not_match_a_shorter_legacy_alias(self):
         clinic = {

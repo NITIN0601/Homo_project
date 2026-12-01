@@ -5,8 +5,8 @@ Handles user registration, login, JWT token issuance, and OTP verification.
 
 from core.config import settings
 from core.dependencies import limiter
-from core.security import create_access_token, require_admin_role, revoke_token, verify_access_token
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from core.security import create_access_token, ensure_token_active, get_current_user, require_admin_role, revoke_token, verify_access_token
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from schemas.auth import (
     AcceptGoogleInviteRequest,
     GoogleAuthRequest,
@@ -31,14 +31,42 @@ from services.auth_service import (
 from services.hospital_service import get_all_hospitals, get_hospital
 from services.notification_service import send_user_invite_notification
 from services.team_service import (
+    TeamServiceError,
     authenticate_database_user,
     claim_invitation,
-    create_invited_user_session,
     create_invitation,
+    create_invited_user_session,
+    revoke_session_token,
     verify_mfa_challenge,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication & Identity"])
+
+
+@router.get("/session", summary="Get verified session identity")
+async def session_endpoint(response: Response, user: dict = Depends(get_current_user)):
+    user_id = user.get("id") or user.get("sub")
+    name = user.get("name")
+    email = user.get("email")
+    role = user.get("role")
+    if (
+        not all(isinstance(value, str) and value.strip() for value in (user_id, name, email))
+        or role not in ("patient", "admin", "staff", "super_admin")
+    ):
+        raise HTTPException(status_code=401, detail="Invalid session identity.")
+    initials = user.get("initials")
+    if not isinstance(initials, str) or not initials.strip():
+        initials = "".join(part[0] for part in name.split()[:2]).upper()
+    profile = {"id": user_id, "name": name, "email": email, "role": role, "initials": initials}
+    for key in ("hospital_id", "tenant_role", "tenant_role_id", "phone", "assigned_doctor_id", "assigned_doctor_name"):
+        if isinstance(user.get(key), str):
+            profile[key] = user[key]
+    if isinstance(user.get("permissions"), list) and all(isinstance(value, str) for value in user["permissions"]):
+        profile["permissions"] = user["permissions"]
+    if isinstance(user.get("mfa_enabled"), bool):
+        profile["mfa_enabled"] = user["mfa_enabled"]
+    response.headers["Cache-Control"] = "no-store"
+    return {"profile": profile}
 
 
 @router.post("/login", summary="Validate user email and password")
@@ -149,6 +177,7 @@ async def register_user_endpoint(request: Request, req: RegisterRequest):
             role="patient",
             phone=req.phone,
             hospital_id=h_id,
+            country_code=req.countryCode.upper() if req.countryCode else None,
         )
         hospital = get_hospital(h_id)
         h_name = hospital.get("name", settings.HOSPITAL_NAME)
@@ -350,8 +379,11 @@ async def verify_mfa_endpoint(
     challenge = verify_access_token(authorization.split("Bearer ", 1)[1].strip())
     if not challenge or not challenge.get("mfa_pending"):
         raise HTTPException(status_code=401, detail="The MFA challenge is invalid or expired.")
+    await ensure_token_active(challenge)
     try:
         profile, token = await verify_mfa_challenge(challenge, req.code)
+        if not settings.USE_MOCK_DATA and not await revoke_session_token(challenge, "token"):
+            raise HTTPException(status_code=401, detail="The MFA challenge has already been used.")
         return {"status": "success", "token": token, "profile": profile}
     except ValueError as ve:
         raise HTTPException(status_code=401, detail=str(ve))
@@ -389,12 +421,18 @@ async def logout_endpoint(authorization: str | None = Header(None)):
         return {"status": "success", "message": "Logged out"}
     token = authorization.split("Bearer ", 1)[1].strip()
     payload = verify_access_token(token)
-    if payload:
-        jti = payload.get("jti")
-        exp = payload.get("exp")
-        if jti:
-            revoke_token(jti, exp)
-    return {"status": "success", "message": "Token revoked successfully"}
+    if not payload:
+        return {"status": "success", "message": "Logged out"}
+    if settings.USE_MOCK_DATA:
+        revoke_token(payload["jti"], payload["exp"])
+    else:
+        try:
+            await revoke_session_token(payload, "session")
+        except ValueError as exc:
+            raise HTTPException(status_code=401, detail="Invalid session identifier.") from exc
+        except TeamServiceError as exc:
+            raise HTTPException(status_code=503, detail="Authentication storage is unavailable.") from exc
+    return {"status": "success", "message": "Session revoked successfully"}
 
 
 @router.post("/refresh", summary="Refresh active JWT session and rotate token")
@@ -403,28 +441,26 @@ async def refresh_token_endpoint(authorization: str | None = Header(None)):
     Refreshes an active JWT session.
     Validates current token, issues a fresh rotated token, and invalidates the previous token's JTI.
     """
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid Bearer authorization header.",
-        )
-    token = authorization.split("Bearer ", 1)[1].strip()
-    payload = verify_access_token(token)
-    if not payload:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid, expired, or revoked access token.",
-        )
+    payload = await get_current_user(authorization)
 
     # Invalidate the previous token via token rotation
-    old_jti = payload.get("jti")
-    old_exp = payload.get("exp")
-    if old_jti:
-        revoke_token(old_jti, old_exp)
+    if settings.USE_MOCK_DATA:
+        revoke_token(payload["jti"], payload["exp"])
+    else:
+        try:
+            if not await revoke_session_token(payload, "token"):
+                raise HTTPException(status_code=401, detail="The session token has already been used.")
+        except ValueError as exc:
+            raise HTTPException(status_code=401, detail="Invalid session token.") from exc
+        except TeamServiceError as exc:
+            raise HTTPException(status_code=503, detail="Authentication storage is unavailable.") from exc
 
     # Issue a fresh token retaining user claims
     clean_claims = {k: v for k, v in payload.items() if k not in ("exp", "jti", "iss", "aud")}
-    new_token = create_access_token(clean_claims)
+    if settings.USE_MOCK_DATA:
+        new_token = create_access_token(clean_claims)
+    else:
+        new_token = create_access_token(clean_claims, expires_minutes=30)
     return {
         "status": "success",
         "token": new_token,

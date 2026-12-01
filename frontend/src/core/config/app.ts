@@ -37,29 +37,24 @@ export const STORAGE_KEYS = {
   BLOCKED_DATES: "ehr_blocked_calendar_dates",
   APPOINTMENTS:  "ehr_booked_appointments",
   USER_TIMEZONE: "ehr_user_timezone",
+  DEMO_TEAM:     "ehr_demo_team",
 
   // Clinical Invoices & Consultation Fees
   CONSULTATION_INVOICES: "ehr_consultation_invoices",
 
-  // LLM & Model Studio Configuration
-  ACTIVE_LLM_PROVIDER:   "ehr_active_llm_provider",
-  ACTIVE_LLM_MODELS:     "ehr_active_llm_models",
-  CUSTOM_MODELS_PREFIX:  "ehr_custom_models_",
-  DYNAMIC_MODELS_PREFIX: "ehr_dynamic_models_",
+  // Legacy browser credentials retained only for startup cleanup
   LLM_KEY_GEMINI:        "ehr_llm_key_gemini",
   LLM_KEY_GROQ:          "ehr_llm_key_groq",
   LLM_KEY_OPENAI:        "ehr_llm_key_openai",
   LLM_KEY_ANTHROPIC:     "ehr_llm_key_anthropic",
-  LLM_ENDPOINT_OLLAMA:   "ehr_llm_endpoint_ollama",
 } as const;
 
 // ─── Demo / Mock Credentials (DEV only — never ship to production) ────────────
 export const DEMO_CREDENTIALS = {
-  SUPER_ADMIN: { email: "superadmin@platform.ehr",   password: "admin123",   name: "Global Platform Administrator", id: "usr-superadmin-001" },
-  ADMIN:       { email: DOCTOR.EMAIL,                 password: "admin123",   name: DOCTOR.NAME },
-  PATIENT:     { email: "john@example.com",           password: "patient123", name: "John Doe", id: "usr-001" },
-  PATIENT2:    { email: "priya@example.com",          password: "patient456", name: "Priya Sharma", id: "usr-002" },
-  HINT:        "superadmin@platform.ehr · admin@example.com · john@example.com",
+  SUPER_ADMIN: { email: "superadmin@demo.com",        password: "Admin@12345", name: "Global Platform Administrator", id: "usr-superadmin-001" },
+  ADMIN:       { email: "admin@agastyahomoeo.com",    password: "Admin@12345", name: DOCTOR.NAME },
+  PATIENT:     { email: "john@agastyahomoeo.com",     password: "Admin@12345", name: "John Doe", id: "usr-001" },
+  PATIENT2:    { email: "priya@agastyahomoeo.com",    password: "Admin@12345", name: "Priya Sharma", id: "usr-002" },
 } as const;
 
 // ─── Phase 1 vs Phase 2 Feature Flags (SSOT) ──────────────────────────────────
@@ -94,7 +89,7 @@ export const VOICE_STUDIO = {
   TRANSCRIPTION_ENDPOINT: "/v1/audio/transcriptions",
   DEFAULT_LANGUAGE: "auto",
   SUPPORTED_LANGUAGES: [
-    { code: "auto", label: "🌐 Auto-Detect Language (Default)" },
+    { code: "auto", label: "🌐 Default Sample" },
     { code: "te",   label: "🇮🇳 Telugu (తెలుగు)" },
     { code: "ta",   label: "🇮🇳 Tamil (தமிழ்)" },
     { code: "kn",   label: "🇮🇳 Kannada (ಕನ್ನಡ)" },

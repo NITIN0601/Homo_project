@@ -54,7 +54,7 @@ export const AuthPanel: React.FC = () => {
 
     if (!USE_MOCK_DATA) {
       try {
-        const res = await api.auth.login(email.trim(), password, tenant.id);
+        const res = await api.auth.login(email.trim(), password);
         if (res.status === "mfa_required" || res.status === "mfa_setup_required") {
           const challengeToken = res.challenge_token || res.mfa_setup_token;
           if (!challengeToken) {
@@ -175,6 +175,7 @@ export const AuthPanel: React.FC = () => {
       email: pendingRegisterData.email,
       role: "patient",
       phone: pendingRegisterData.phone || "+91 98765 00000",
+      countryCode: pendingRegisterData.countryCode || undefined,
       address: {
         street: pendingRegisterData.street || "10 MG Road",
         city: pendingRegisterData.city || HOSPITAL.ADDRESS.CITY,

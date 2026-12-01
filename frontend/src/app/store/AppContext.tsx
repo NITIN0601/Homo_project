@@ -1,7 +1,9 @@
 import React, {
   createContext,
   useContext,
+  useEffect,
   useReducer,
+  useState,
   useCallback,
   useMemo,
   type ReactNode,
@@ -127,8 +129,8 @@ export interface AppContextValue {
   getBlockedEntriesForDate: (date: string) => BlockedCalendarDate[];
   bookAppointment:    (apt: BookedAppointment) => Promise<BookedAppointment>;
   recordAppointment:  (apt: BookedAppointment) => void;
-  cancelAppointment:  (id: string) => void;
-  updateAppointmentStatus: (id: string, status: BookedAppointment["status"]) => void;
+  cancelAppointment:  (id: string) => Promise<void>;
+  updateAppointmentStatus: (id: string, status: BookedAppointment["status"]) => Promise<void>;
   getBookedSlotsForDate: (dateYMD: string) => string[];
   isSlotBooked:       (dateYMD: string, slot24: string) => boolean;
   userTimezone:       string;
@@ -156,8 +158,20 @@ export const AppContext = createContext<AppContextValue | null>(null);
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const { hasSelectedTenant } = useTenant();
+  const { hasSelectedTenant, setTenantId } = useTenant();
   const [state, dispatch] = useReducer(appReducer, INITIAL_STATE);
+  const [logoutFailed, setLogoutFailed] = useState(false);
+  const onRevocationFailure = useCallback(() => {
+    console.error("Could not revoke the server session; local session was cleared.");
+    setLogoutFailed(true);
+  }, []);
+
+  useEffect(() => {
+    const assignedId = state.authUser?.hospital_id;
+    if (USE_MOCK_DATA && assignedId && assignedId.toLowerCase() !== getSelectedTenantId()?.toLowerCase()) {
+      setTenantId(assignedId);
+    }
+  }, [state.authUser?.id, state.authUser?.hospital_id, setTenantId]);
 
   const cartTotalItems  = useMemo(() => state.cart.reduce((s, c) => s + c.quantity, 0), [state.cart]);
   const cartSubtotalINR = useMemo(() => state.cart.reduce((s, c) => s + c.medicine.priceINR * c.quantity, 0), [state.cart]);
@@ -179,16 +193,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const updateQty          = useCallback((id: string, q: number) => dispatch({ type: "UPDATE_QUANTITY", payload: { id, quantity: q } }), []);
   const clearCart          = useCallback(()                   => dispatch({ type: "CLEAR_CART"                        }), []);
   const login = useCallback((p: UserProfile) => {
+    if (USE_MOCK_DATA && p.hospital_id && p.hospital_id.toLowerCase() !== getSelectedTenantId()?.toLowerCase()) {
+      setTenantId(p.hospital_id);
+    }
     dispatch({ type: "LOGIN", payload: p });
     broadcastSessionEvent({ type: "AUTH_LOGIN", role: p.role });
-  }, []);
+  }, [setTenantId]);
   const logout = useCallback(() => {
-    void api.auth.logout().catch(() => {
-      console.error("Could not revoke the server session; local session was cleared.");
-    });
+    void api.auth.logout().catch(onRevocationFailure);
     dispatch({ type: "LOGOUT" });
     broadcastSessionEvent({ type: "AUTH_LOGOUT" });
-  }, []);
+  }, [onRevocationFailure]);
   const openAuthModal      = useCallback(()                   => dispatch({ type: "OPEN_AUTH_MODAL"                   }), []);
   const closeAuthModal     = useCallback(()                   => dispatch({ type: "CLOSE_AUTH_MODAL"                  }), []);
   const placeOrder         = useCallback((o: PlacedOrder)     => dispatch({ type: "PLACE_ORDER",       payload: o      }), []);
@@ -321,13 +336,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     dispatch({ type: "BOOK_APPOINTMENT", payload: apt });
   }, []);
 
-  const cancelAppointment = useCallback((id: string) => {
+  const cancelAppointment = useCallback(async (id: string) => {
+    if (!USE_MOCK_DATA) {
+      await api.appointments.updateStatus(id, "Cancelled");
+    }
     dispatch({ type: "CANCEL_APPOINTMENT", payload: id });
-    fetch(`/api/appointments/${id}/status`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "Cancelled" }),
-    }).catch(() => {});
   }, []);
 
   const updateAppointmentStatus = useCallback(async (id: string, status: BookedAppointment["status"]) => {
@@ -355,11 +368,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const postConsultationInvoice = useCallback((invoice: ConsultationInvoice) => {
     dispatch({ type: "POST_CONSULTATION_INVOICE", payload: invoice });
-    fetch("/api/consultation-invoices", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(invoice),
-    }).catch(() => {});
   }, []);
 
   const submitConsultationPayment = useCallback((
@@ -431,8 +439,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }).catch(() => {});
   }, []);
 
-  useAppDataSync(state, dispatch, USE_MOCK_DATA || hasSelectedTenant);
-  useAppSessionSync(dispatch);
+  const restoringSession = useAppSessionSync(dispatch, onRevocationFailure);
+  useAppDataSync(state, dispatch, !restoringSession && (USE_MOCK_DATA || hasSelectedTenant));
   useAppRouteSync(state, dispatch);
   const { userTzInfo, hospitalTimeInfo, sessionHours, setUserTimezone } = useAppTimezone(
     state.userTimezone,
@@ -608,7 +616,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           <SchedulingContext.Provider value={schedulingValue}>
             <ClinicalContext.Provider value={clinicalValue}>
               <AppContext.Provider value={compositeValue}>
-                {children}
+                {logoutFailed && (
+                  <div role="alert" className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 text-sm">
+                    Local sign-out completed, but the server session may still be active. Contact an administrator.
+                    <button type="button" className="ml-3 underline" onClick={() => setLogoutFailed(false)}>
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+                {restoringSession ? <div role="status">Verifying session…</div> : children}
               </AppContext.Provider>
             </ClinicalContext.Provider>
           </SchedulingContext.Provider>

@@ -56,11 +56,11 @@ export const schedulingService = {
       apiFetch<BookingPolicies>(`/hospitals/${encodeURIComponent(hospitalId)}/booking-policies`, {
         signal, cache: "no-store",
       }),
-    getAll: async (): Promise<BookedAppointment[]> => {
+    getAll: async (signal?: AbortSignal): Promise<BookedAppointment[]> => {
       const appointments: BookedAppointment[] = [];
       let offset = 0;
       while (true) {
-        const page = await apiFetch<BookedAppointment[]>(`/appointments?limit=200&offset=${offset}`);
+        const page = await apiFetch<BookedAppointment[]>(`/appointments?limit=200&offset=${offset}`, { signal });
         appointments.push(...page);
         if (page.length < 200) return appointments;
         offset += page.length;
@@ -116,8 +116,8 @@ export const schedulingService = {
     },
   },
   calendar: {
-    getBlockedDates: (hospitalId = getSelectedTenantId()) =>
-      apiFetch<BlockedCalendarDate[]>(`/blocked-dates${hospitalId ? `?hospital_id=${encodeURIComponent(hospitalId)}` : ""}`),
+    getBlockedDates: (hospitalId = getSelectedTenantId(), signal?: AbortSignal) =>
+      apiFetch<BlockedCalendarDate[]>(`/blocked-dates${hospitalId ? `?hospital_id=${encodeURIComponent(hospitalId)}` : ""}`, { signal }),
     saveBlockedDates: (dates: BlockedCalendarDate[]) =>
       apiFetch<BlockedCalendarDate[]>("/blocked-dates", {
         method: "POST", body: JSON.stringify(dates),
@@ -130,10 +130,6 @@ export const schedulingService = {
       }),
   },
   hospitals: {
-    getFeatures: async (hospitalId: string) => {
-      if (USE) return apiFetch<{ hospital_id: string; features: Record<string, boolean>; updated_at?: string }>(`/hospitals/${hospitalId}/features`);
-      return { hospital_id: hospitalId, features: {} };
-    },
     updateFeatures: async (hospitalId: string, features: Record<string, boolean>) => {
       if (USE) {
         return apiFetch<{ status: string; hospital_id: string; features: Record<string, boolean> }>(`/hospitals/${hospitalId}/features`, {

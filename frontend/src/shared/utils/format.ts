@@ -4,16 +4,20 @@
  */
 
 import { COMMERCE_CONFIG } from "../../core/config/commerce";
-import { formatCurrency, inferCurrencyFromCountry, SUPPORTED_CURRENCIES, type CurrencyInfo } from "./currency";
+import { formatCurrency } from "./currency";
 
-export { formatCurrency, inferCurrencyFromCountry, SUPPORTED_CURRENCIES, type CurrencyInfo };
+export { formatCurrency };
 
 /**
  * Format an amount in INR with Indian comma separators and the rupee symbol.
  * Example: 1450 -> "₹1,450"
  */
 export function formatINR(amount: number): string {
-  return formatCurrency(amount, COMMERCE_CONFIG.CURRENCY_CODE, COMMERCE_CONFIG.CURRENCY_SYMBOL);
+  return new Intl.NumberFormat(COMMERCE_CONFIG.CURRENCY_LOCALE, {
+    style: "currency",
+    currency: COMMERCE_CONFIG.CURRENCY_CODE,
+    minimumFractionDigits: 0,
+  }).format(amount);
 }
 
 /**

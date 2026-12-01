@@ -11,15 +11,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import httpx
 from core.config import settings
 from core.security import (
     EMAIL_REGEX,
     create_access_token,
     hash_password,
-    verify_access_token,
     verify_password,
 )
 from services.data_store import load_json, save_json
+from services.doctor_service import get_all_doctors
+from services.hospital_service import get_hospital
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -144,11 +146,6 @@ def generate_local_jwt(payload: dict[str, Any], expires_days: int = 7) -> str:
     return create_access_token(payload, expires_days=expires_days)
 
 
-def verify_local_jwt(token: str) -> dict[str, Any] | None:
-    """Verifies HMAC signature and expiration of local JWT using core security SSOT."""
-    return verify_access_token(token)
-
-
 def register_user(
     name: str,
     email: str,
@@ -159,6 +156,7 @@ def register_user(
     middle_name: str | None = None,
     last_name: str | None = None,
     hospital_id: str | None = None,
+    country_code: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Registers a new clinic user with quota enforcement, validated email, split name breakdown, and salted PBKDF2 hash."""
     clean_email = validate_email(email)
@@ -220,6 +218,7 @@ def register_user(
         "email": clean_email,
         "role": assigned_role,
         "hospital_id": assigned_hospital,
+        "countryCode": country_code,
         "phone": phone or "+91 98765 00000",
         "hash": pwd_hash,
         "salt": salt,
@@ -241,6 +240,7 @@ def register_user(
         "phone": new_profile["phone"],
     }
     token = generate_local_jwt(user_view)
+    user_view["countryCode"] = country_code
     return user_view, token
 
 
@@ -265,6 +265,7 @@ def authenticate_user(email: str, password: str) -> tuple[dict[str, Any], str]:
         "hospital_id": account.get("hospital_id"),
     }
     token = generate_local_jwt(user_view)
+    user_view["countryCode"] = account.get("countryCode")
     return user_view, token
 
 
@@ -357,8 +358,6 @@ def verify_google_id_token(id_token_str: str | None) -> dict[str, Any]:
         raise ValueError(f"Google token verification failed: {e}")
 
     try:
-        import httpx
-
         resp = httpx.get(
             f"https://oauth2.googleapis.com/tokeninfo?id_token={token_str}",
             timeout=5.0,
@@ -408,8 +407,6 @@ def authenticate_or_register_google_user(
     existing = accounts.get(clean_email)
     is_in_accounts_as_admin = bool(existing and existing.get("role") in ("admin", "super_admin"))
 
-    from services.doctor_service import get_all_doctors
-
     matching_doctor = next(
         (d for d in get_all_doctors() if (d.get("email") or "").strip().lower() == clean_email), None
     )
@@ -446,8 +443,6 @@ def authenticate_or_register_google_user(
         .strip()
         .lower()
     )
-
-    from services.hospital_service import get_hospital
 
     target_hosp = get_hospital(assigned_hospital)
     facility_type = (target_hosp.get("facilityType") or "hospital").lower() if target_hosp else "hospital"

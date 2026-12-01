@@ -14,7 +14,7 @@ An in-development multi-hospital Electronic Health Records (EHR) and clinical pl
 > **Not production-ready. Do not use real patient data.** Tenant isolation, clinical authorization, role-specific staff access, verified identity, and reliable persistence are incomplete. Several real-data actions are deliberately disabled. See the production limitations below; feature descriptions describe intended or demo behavior, not verified production capabilities.
 
 > [!IMPORTANT]
-> **Verification snapshot (2026-11-27):** Frontend build/type-check passed; frontend tests passed (44 files, 233 tests; 3 skipped). The architecture-boundary check failed on one cross-domain import. Backend tests did not pass in this environment (missing `aiofiles` plus an invalid test Fernet key); no live full-stack or production integration flow was verified. See [Run & Test Guide](doc/RUN_AND_TEST_GUIDE.md) and [API Testing Guide](doc/API_TESTING_GUIDE.md) for exact evidence and limitations.
+> **Verification snapshot (2026-11-29):** Frontend build/type-check passed; frontend tests passed (54 files, 257 tests; 3 skipped); architecture-boundary and targeted lint checks passed. Backend tests could not be validated in this environment: the available Python 3.12 interpreter lacks backend dependencies, while the Python 3.9 test runner cannot parse the project's newer type syntax. `npm audit --omit=dev` reported three high-severity advisories, including `xlsx` with no fix available. No live full-stack or production integration flow was verified. See [Run & Test Guide](doc/RUN_AND_TEST_GUIDE.md) and [API Testing Guide](doc/API_TESTING_GUIDE.md) for exact evidence and limitations.
 
 ### Free Vercel demo (synthetic data only)
 
@@ -23,6 +23,38 @@ The repository can be imported from GitHub into Vercel with the repository root 
 The free Vercel URL is suitable for evaluation only. Do not enter real patient information, credentials, or payment details. GitHub hosts the source and can trigger Vercel builds; it is not the application backend or database. Real-data hosting, tenant-isolated storage, subscription billing, partner-instance provisioning, and backups require separate production infrastructure and validation.
 
 Backend deployment settings are supplied via the environment (see `.env.example`); production must explicitly configure its bootstrap admin allowlist, watermark secret, HTTPS CORS origins, and shared Redis rate-limit storage. Hospital and doctor settings are intended to come from the tenant registry, but migration from local JSON to PostgreSQL is not complete.
+
+### Frontend updates and deployment
+
+Each frontend build generates a unique ID in the application and `version.json`. Open tabs check that file when active, on reconnect and approximately every five minutes; a changed ID displays an update notice. Refresh requires confirmation warning about unsaved changes, uploads and recordings. This does not detect or save every draft. Failed lazy-loaded chunks are reported without an automatic reload; the affected section can still fail, and its unsaved state may already be lost.
+
+Production hosting is not selected. Before release, build once and promote the same artifact to every replica; publish its hashed assets first, retain assets from supported older releases, then switch `index.html` and `version.json` together. Keep APIs compatible with supported old tabs and define retention, rollback and urgent-security-update policies. The current container image replaces its asset directory and does **not** implement cross-release asset retention.
+
+The optional Nginx configuration specifies revalidation for HTML and unversioned static assets, `no-store` for `version.json` and missing hashed assets, and long-lived caching for hashed `/assets/` files. Its runtime behavior and the eventual host/CDN headers have not been verified. Vercel remains demo-only. Verify direct routes, headers, multi-replica rollout and rollback on the selected platform; draft recovery and long-lived-session behavior remain open.
+
+Public holiday calendars default to the facility's address country, using verified Google feed mappings for India, the US, UK, Australia, Canada, Germany, France and Singapore. Google feed IDs differ from country names and codes (for example, `US` maps to `usa`). A super admin can set the language and optionally override the feed during onboarding or editing; verify custom combinations with Google. An override remains in effect when the address changes; clear it to use the address again. Unsupported countries remain unconfigured until a super admin selects a feed. Feed failures are reported rather than replaced with another country's holidays. Demo data is explicitly labeled and limited to the Indian 2026 calendar.
+
+Holiday disk caches expire after 24 hours; a failed refresh is reported instead of serving expired data. Workers must share the same persistent cache directory to see each other's updates. Browser caches are also valid for up to 24 hours, so a sync in another browser may not be visible immediately.
+
+The frontend defaults to the same-origin `/api/v1` proxy; set `VITE_BACKEND_URL` at build time when the API is hosted elsewhere. Appointment updates currently use polling, not a real-time event stream. No inbound provider webhooks are configured.
+
+Facility currencies are suggested from the partner's country using offline CLDR data. A super-admin can select an explicit override; unknown or multi-currency countries require one. Existing partners without override provenance retain their current currency when edited. Currency changes do not convert amounts. Invoices with a recorded currency retain it; legacy invoices without one currently fall back to the facility currency and require migration before changing that currency.
+
+In the demo, a patient can optionally select a country during registration. When available, it is only a currency suggestion; timezone does not determine country. If the super-admin enables invoice currency overrides, the backend supports delegation to appropriately permissioned staff, but the staff billing UI is not yet available. A different invoice currency requires a newly entered amount and explicit confirmation: there is no exchange-rate conversion. Amounts must use the selected currency's CLDR decimal precision; mixed-currency totals are not added together. Real mode uses `/api/v1/currency-options`. The standalone demo uses a generated snapshot of the same Babel catalog; regenerate it after a Babel/CLDR update or currency transition and before deployment:
+
+```sh
+python scripts/generate_currency_catalog.py
+```
+
+Install the pinned backend requirements before regenerating. A backend test checks that the snapshot matches the current Babel data. Registration and invoice/payment operations remain disabled in production until their verification and tenant-scoped durable storage requirements are met. Patient-country availability in a production patient directory and end-to-end payment settlement are not yet implemented. Pharmacy prices and checkout are still INR-specific and must not be interpreted as converted prices.
+
+To refresh every distinct active hospital feed for a year, run from the project root:
+
+```sh
+python scripts/sync_google_holidays.py --all-hospitals --year 2027
+```
+
+The script reads `backend/data/hospitals.json`, writes separate feed/year files under `backend/data/`, and exits nonzero if a feed fails or an active hospital is unconfigured. It must be scheduled externally; no annual scheduler is installed by this project. A single feed can instead be refreshed with `--country usa --language en --year 2027`. `GOOGLE_APPOINTMENTS_CALENDAR_ID` remains separate from public holiday feeds.
 
 The FastAPI backend records request metadata and incident references in local audit and crash logs. Frontend API request IDs can be correlated with backend audit trace IDs; this is not yet a centralized or production-grade logging system. Existing logs and copied diagnostics may contain sensitive information, so do not share them without an approved review and redaction process.
 
@@ -223,7 +255,21 @@ cp backend/.env.example backend/.env
 cp .env.example .env
 ```
 
+Generate a signing secret with `python3 -c "import secrets; print(secrets.token_hex(32))"` and set `JWT_SECRET` in `backend/.env` before starting the backend. For Docker Compose, set the same value in the root `.env`; the backend file takes precedence when both files are loaded locally. Keep the secret private and stable across restarts and workers: changing it invalidates existing sessions. Never reuse a test key in deployment.
+
 Synthetic local development can run without external provider keys or PostgreSQL. Some backend paths use JSON stores under `backend/data/`; that does not make the store safe for clinical use or prove that PostgreSQL-backed paths behave the same way.
+
+Browser-direct model providers and model API key entry are disabled. An authenticated backend catalog lists Gemini, Groq, OpenAI, Anthropic, and Ollama as planned but unavailable; it does not configure or invoke them. The built-in scribe is for synthetic demo data only; real-data transcription and scribing remain unavailable. Demo transcription returns a local fixed sample without reading or sending audio; the separate evaluation harness can still send a health-check GET to the configured VoiceStudio service, and its displayed metrics are simulated. Audio retention, deletion, watermarking, and integrity verification are not implemented. A server-owned, tenant-aware AI integration with consent, audit, and retention controls is not yet implemented.
+
+The legacy backend scribe provider functions also reject direct invocation in every mode before creating a network client. They remain for reference only and must not be enabled as-is; the future integration needs secure provider adapters and tenant-scoped managed secrets.
+
+Remove any old `VITE_GEMINI_API_KEY`, `VITE_GROQ_API_KEY`, `VITE_OPENAI_API_KEY`, or `VITE_ANTHROPIC_API_KEY` from frontend environment files and deployment configuration, and rotate any credentials previously exposed in browsers or frontend builds. The updated application attempts to remove its legacy localStorage keys on startup in each browser; it cannot erase old builds, copies, or storage in browsers that have not loaded the update.
+
+Hospital onboarding and configuration updates reject newly supplied AI provider keys. Existing keys in tenant records are not automatically migrated or deleted; rotate them and handle their removal through an approved secret-management process. Tenant-managed AI secret storage is not yet implemented.
+
+Tenant AI metadata uses only `llmConfig` with `provider`, `modelId`, and `endpointUrl`; legacy snake_case and flat AI configuration fields are rejected. This metadata does not enable provider calls. If specifying a different provider, also supply its model ID; omitted fields use the existing Gemini defaults.
+
+In backend-connected mode a super administrator can enable **AI Governance** for a partner under feature governance. The partner admin dashboard then shows provider/model metadata; edits work only when the backend is in synthetic mode. The parsing and JEV API routes check the partner's current entitlement, but browser-local demo flows and all other AI paths have not yet been comprehensively gated. API keys, live providers, token usage reporting, durable audit and production-grade entitlement concurrency are not implemented.
 
 ---
 
@@ -277,6 +323,7 @@ In a new terminal window from the project root (`Homo_project`):
    npm run dev
    ```
    - Web application is live at: `http://localhost:5173`
+   - The development server binds to loopback by default. To expose it on a trusted LAN intentionally, run `npm --prefix frontend run dev -- --host 0.0.0.0`. Non-localhost domain names must also be explicitly listed in `frontend/vite.config.ts` under `server.allowedHosts`; do not use `allowedHosts: true`.
 
 ---
 
@@ -300,6 +347,18 @@ This starts:
 
 The demo credentials and quick sign-in controls below are available only in mock mode.
 Set `VITE_USE_MOCK_DATA=false` for real-data mode; this hides quick demo sign-in.
+Demo partner accounts select the partner assigned in their mock profile; the super-admin
+account opens the platform dashboard. Demo data remains simulated and is not guaranteed
+to be isolated per partner. The mock sign-in form lists example partner accounts and a
+platform-wide demo super-admin; their shared demo password is public and must never be
+used for real accounts. The mock accounts are `superadmin@demo.com`,
+`admin@agastyahomoeo.com`, `john@agastyahomoeo.com`, and
+`priya@agastyahomoeo.com`, with password `Admin@12345`. In connected mode, an account with exactly one active
+partner membership uses the server-verified assignment after sign-in and MFA; the
+previously selected partner is not used to choose the account's membership. Accounts
+with multiple memberships still need a partner-selection flow. Real patient sign-in
+is unavailable until patient membership is implemented; patient accounts cannot be
+treated as staff.
 Voice Studio and browser-based clinical AI are unavailable in real-data mode until
 secure server-side processing and retention controls are implemented.
 Online payments are unavailable in real-data mode until a gateway and server-side
@@ -346,7 +405,7 @@ Once `npm run dev:all` is running, open **`http://localhost:5173`** in your brow
 - **Default View**: Public clinic landing page, doctor credentials card, and consultation slot booking.
 - **Guest / Registered Access**:
   - Book as guest directly without prior sign-in.
-  - Sign in only with a synthetic account explicitly provisioned for the isolated test environment; there are no supported default credentials.
+  - In mock mode, use a demo account listed above; connected environments require explicitly provisioned accounts.
 - **Core Capabilities**:
   - Auto-detected local timezone clock & candidate slot mapping.
   - Interactive multi-month calendar with Sunday *Prior Appointment Only* policy.
@@ -356,7 +415,7 @@ Once `npm run dev:all` is running, open **`http://localhost:5173`** in your brow
 #### 2. 🩺 Doctor / Clinic Admin Console (Hospital Admin & Clinical Lead)
 - **URL**: `http://localhost:5173/` $\rightarrow$ Click **"🩺 Doctor Admin"** on the top demo banner, or log in via the avatar menu.
 - **Direct Credentials**:
-  - Use an account explicitly provisioned for the isolated synthetic environment.
+  - In mock mode, use the demo admin account listed above; connected environments require an explicitly provisioned account.
 - **Core Capabilities**:
   - **Dashboard Overview**: Summary cards for roster, consultation, inventory, and activity; values depend on the selected mock/API path.
   - **Appointments Hub**: Appointment and walk-in management UI; connected persistence and notification flows require separate verification.

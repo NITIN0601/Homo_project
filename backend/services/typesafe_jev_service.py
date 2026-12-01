@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 from core.config import settings
 from pydantic import BaseModel
 
@@ -76,8 +77,6 @@ class TypeSafeClassifier:
         # If live TypeSafe API key is configured, call TypeSafe Cloud endpoint
         if self.api_key and not self.api_key.startswith("dummy"):
             try:
-                import httpx
-
                 resp = httpx.post(
                     "https://api.typesafe.ai/v1/classify",
                     headers={"Authorization": f"Bearer {self.api_key}"},

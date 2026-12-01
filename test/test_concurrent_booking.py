@@ -23,6 +23,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from fastapi.testclient import TestClient
 from main import app
+from services.data_store import APPOINTMENTS_FILE, get_all_appointments, save_json
 
 
 class TestConcurrentAppointmentBooking(unittest.TestCase):
@@ -35,7 +36,6 @@ class TestConcurrentAppointmentBooking(unittest.TestCase):
         self.mock_sb.return_value = {"id": "sb-mock-apt", "status": "synced"}
 
         # Snapshot appointments before test and clean any lingering test appointments
-        from services.data_store import APPOINTMENTS_FILE, get_all_appointments, save_json
         cleaned = [
             a for a in get_all_appointments()
             if not any(
@@ -49,7 +49,6 @@ class TestConcurrentAppointmentBooking(unittest.TestCase):
 
     def tearDown(self):
         self.sb_patch.stop()
-        from services.data_store import APPOINTMENTS_FILE, save_json
         save_json(APPOINTMENTS_FILE, self._orig_appointments)
 
     def test_concurrent_same_slot_booking_race_condition(self):

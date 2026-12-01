@@ -17,6 +17,7 @@ slowapi==0.1.10
 redis==6.4.0
 
 # ─── Data Validation & Serialization ─────────────────────────────────────────
+babel==2.19.0
 pydantic==2.13.5
 pydantic_core==2.46.5
 annotated-types==0.8.0

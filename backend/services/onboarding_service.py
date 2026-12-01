@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from core.audit import record_audit_entry
 from core.config import settings
-from core.currency_utils import infer_currency_from_country
+from core.llm_config import validate_llm_configuration
 from core.timezone_utils import infer_timezone_from_location
 from services.auth_service import create_user_invite, register_user, validate_email
 from services.doctor_service import create_doctor
@@ -36,6 +36,7 @@ async def onboard(
     identity provisioning, notification dispatch, and audit tracking.
     """
     if target == "hospital":
+        validate_llm_configuration(payload)
         return await _onboard_hospital(payload, actor_email)
     elif target == "doctor":
         return await _onboard_doctor(payload, actor_email)
@@ -73,6 +74,7 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
         "allowDoctorDirectContact": True,
         "allowDoctorCustomBio": True,
         "allowDoctorSpecialties": True,
+        "allowInvoiceCurrencyOverride": False,
     }
     features = {**default_features, **(payload.get("features") or {})}
 
@@ -115,6 +117,8 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
         "state": payload.get("state", "Karnataka"),
         "pincode": payload.get("pincode", ""),
         "country": payload.get("country", "India"),
+        "currencyOverride": payload.get("currencyOverride"),
+        "holidayCalendar": payload.get("holidayCalendar"),
         "primary_color": primary_color,
         "accent_color": accent_color,
         "logo_url": payload.get("logo_url") or payload.get("branding", {}).get("logoUrl") or "/generic-hospital-logo.svg",
@@ -136,13 +140,6 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
     else:
         facility_tz = explicit_tz
 
-    # Location-based currency resolution: ensures local billing per country
-    curr_info = infer_currency_from_country(country)
-    facility_currency = payload.get("currency") or curr_info["code"]
-    facility_symbol = payload.get("currency_symbol") or curr_info["symbol"]
-
-    hospital_record["currency"] = facility_currency
-    hospital_record["currencySymbol"] = facility_symbol
     hospital_record["hours"] = {
         "timezone": facility_tz,
         "morningDisplay": payload.get("morning_hours", "10:00 AM – 01:30 PM"),
@@ -177,14 +174,8 @@ async def _onboard_hospital(payload: dict[str, Any], actor_email: str) -> dict[s
         ],
     }
 
-    # Hospital LLM Provider Configuration
-    raw_llm = payload.get("llm_config") or payload.get("llmConfig") or {}
-    hospital_record["llmConfig"] = {
-        "provider": payload.get("llm_provider") or raw_llm.get("provider") or "gemini",
-        "modelId": payload.get("llm_model_id") or raw_llm.get("modelId") or "gemini-1.5-flash",
-        "apiKey": payload.get("llm_api_key") or raw_llm.get("apiKey") or "",
-        "endpointUrl": payload.get("llm_endpoint_url") or raw_llm.get("endpointUrl") or "",
-    }
+    if "llmConfig" in payload:
+        hospital_record["llmConfig"] = payload["llmConfig"]
 
     # Hospital Payment Gateway Accounts & Merchant Settlement
     raw_payment = payload.get("payment_gateway") or payload.get("paymentGateway") or {}

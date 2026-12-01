@@ -23,7 +23,8 @@ import {
   getTimezoneOffsetString,
   getTimezoneAbbreviation,
 } from "../../../core/timezone";
-import { inferCurrencyFromCountry } from "../../../shared/utils/currency";
+import { countryCurrency, loadCurrencyCatalog, type CurrencyCatalog } from "../../../core/api/currencyCatalog";
+import { currencyAmountFitsPrecision } from "../../../shared/utils/currency";
 import type { OnboardFormState, OnboardHospitalModalProps } from "../model/onboardTypes";
 import { FacilityBrandingStep } from "../components/FacilityBrandingStep";
 import { FacilityDetailsStep } from "../components/FacilityDetailsStep";
@@ -56,6 +57,9 @@ const getInitialFormState = (): OnboardFormState => {
     googleReviewUrl: "",
     googlePlaceId: "",
     country: "India",
+    currencyOverride: "",
+    holidayCountryId: "",
+    holidayLanguageCode: "en",
     state: "Karnataka",
     city: "Bengaluru",
     street: DEFAULT_FACILITY_CONFIG.defaultStreet,
@@ -110,6 +114,9 @@ const getFormStateFromTenant = (t: HospitalTenantConfig): OnboardFormState => {
     googleReviewUrl: t.contact?.googleReviewUrl || "",
     googlePlaceId: t.contact?.googlePlaceId || "",
     country: t.contact?.address?.country || "India",
+    currencyOverride: t.currencyOverride === undefined ? t.currency || "" : t.currencyOverride || "",
+    holidayCountryId: t.holidayCalendar?.countryId || "",
+    holidayLanguageCode: t.holidayCalendar?.languageCode || "en",
     state: t.contact?.address?.state || "Karnataka",
     city: t.contact?.address?.city || "Bengaluru",
     street: t.contact?.address?.street || DEFAULT_FACILITY_CONFIG.defaultStreet,
@@ -159,6 +166,20 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
     initialTenant ? getFormStateFromTenant(initialTenant) : getInitialFormState()
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [currencyCatalog, setCurrencyCatalog] = useState<CurrencyCatalog | null>(null);
+  const [currencyError, setCurrencyError] = useState<string | null>(null);
+  const [feeConfirmed, setFeeConfirmed] = useState(false);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const controller = new AbortController();
+    setCurrencyError(null);
+    setCurrencyCatalog(null);
+    loadCurrencyCatalog(controller.signal).then(setCurrencyCatalog).catch((error: unknown) => {
+      if (!controller.signal.aborted) setCurrencyError(error instanceof Error ? error.message : "Currency lookup unavailable.");
+    });
+    return () => controller.abort();
+  }, [isOpen]);
 
   // Sync form state when modal opens or initialTenant changes
   React.useEffect(() => {
@@ -176,8 +197,15 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
   }, [form.country, form.state, form.city]);
 
   const detectedCurrency = useMemo(() => {
-    return inferCurrencyFromCountry(form.country);
-  }, [form.country]);
+    return currencyCatalog ? countryCurrency(currencyCatalog, form.country) : null;
+  }, [currencyCatalog, form.country]);
+  const selectedCurrency = form.currencyOverride
+    ? currencyCatalog?.currencies.find((currency) => currency.code === form.currencyOverride) ?? null
+    : detectedCurrency;
+  const currencyChanged = Boolean(selectedCurrency && selectedCurrency.code !== (initialTenant?.currency || "INR"));
+  React.useEffect(() => {
+    setFeeConfirmed(false);
+  }, [selectedCurrency?.code, form.doctorFee, isOpen]);
 
   const activeTimezoneDetails = useMemo(() => {
     const tz = form.timezone || detectedTz.timeZone;
@@ -277,6 +305,30 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
       toast.error("Enter a valid HTTPS Google review link or leave it blank.");
       return;
     }
+    if ((form.holidayCountryId.trim() && !/^[a-z0-9-]+$/.test(form.holidayCountryId.trim().toLowerCase())) ||
+        !/^[a-z0-9-]+$/.test(form.holidayLanguageCode.trim().toLowerCase())) {
+      toast.error("Enter a valid holiday feed override and language code.");
+      return;
+    }
+    const effectiveCurrency = form.currencyOverride
+      ? currencyCatalog?.currencies.find((currency) => currency.code === form.currencyOverride)
+      : detectedCurrency;
+    if (!effectiveCurrency) {
+      toast.error("Select a currency override when automatic currency lookup is unavailable or ambiguous.");
+      return;
+    }
+    if (currencyChanged && !feeConfirmed) {
+      toast.error("Review and confirm the consultation fee in the selected facility currency.");
+      return;
+    }
+    if (!Number.isFinite(form.doctorFee) || form.doctorFee <= 0 || form.doctorFee > 10_000_000) {
+      toast.error("Enter a valid consultation fee.");
+      return;
+    }
+    if (!currencyAmountFitsPrecision(form.doctorFee, effectiveCurrency.fractionDigits)) {
+      toast.error(`${effectiveCurrency.code} amounts support at most ${effectiveCurrency.fractionDigits} decimal places.`);
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -292,13 +344,13 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
         specialties: sanitizeArrayOfStrings(form.doctorSpecialties, 20, 50),
         phone: sanitizePhone(form.doctorPhone),
         email: cleanDocEmail,
-        consultationFee: Number(form.doctorFee) || 750,
+        consultationFee: form.doctorFee,
         availability: {
           timezone: effectiveTz,
           days: form.availableDays,
           morningHours: form.morningHours,
           eveningHours: form.eveningHours,
-          consultationFee: Number(form.doctorFee) || 750,
+          consultationFee: form.doctorFee,
         },
       };
 
@@ -314,8 +366,13 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
         doctor: doctorConfig,
         doctors: [doctorConfig],
         specialties: doctorConfig.specialties,
-        currency: detectedCurrency.code,
-        currencySymbol: detectedCurrency.symbol,
+        currency: effectiveCurrency.code,
+        currencySymbol: effectiveCurrency.symbol,
+        currencyOverride: form.currencyOverride || null,
+        holidayCalendar: {
+          countryId: form.holidayCountryId.trim().toLowerCase() || null,
+          languageCode: form.holidayLanguageCode.trim().toLowerCase(),
+        },
         hours: {
           timezone: effectiveTz,
           morningDisplay: form.morningHours,
@@ -415,6 +472,9 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
           handleResetTimezoneToAuto={handleResetTimezoneToAuto}
           detectedTz={detectedTz}
           detectedCurrency={detectedCurrency}
+          currencyOptions={currencyCatalog?.currencies || []}
+          countries={currencyCatalog?.countries || []}
+          currencyError={currencyError}
           activeTimezoneDetails={activeTimezoneDetails}
           slugError={slugError}
           isEditing={isEditing}
@@ -445,8 +505,14 @@ export const OnboardHospitalModal: React.FC<OnboardHospitalModalProps> = ({
           form={form}
           updateField={updateField}
           activeTimezoneDetails={activeTimezoneDetails}
-          detectedCurrency={detectedCurrency}
+          detectedCurrency={selectedCurrency}
         />
+        {currencyChanged && (
+          <label className="flex gap-2 rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+            <input type="checkbox" checked={feeConfirmed} onChange={(e) => setFeeConfirmed(e.target.checked)} />
+            I reviewed the consultation fee in {selectedCurrency?.code}. The amount was not converted.
+          </label>
+        )}
 
         <FacilityGovernanceStep
           form={form}

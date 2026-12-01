@@ -91,7 +91,10 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           </button>
         </div>
         <p className="text-[10px] text-stone-500 text-center font-mono">
-          {DEMO_CREDENTIALS.HINT}
+          {DEMO_CREDENTIALS.SUPER_ADMIN.email} · {DEMO_CREDENTIALS.ADMIN.email} · {DEMO_CREDENTIALS.PATIENT.email} · {DEMO_CREDENTIALS.PATIENT2.email}
+        </p>
+        <p className="text-[10px] text-stone-500 text-center">
+          Mock-only password: {DEMO_CREDENTIALS.ADMIN.password}
         </p>
       </div>}
 

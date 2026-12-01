@@ -17,6 +17,14 @@ vi.mock("../core/config", async (importOriginal) => ({
   ...await importOriginal<typeof import("../core/config")>(),
   USE_MOCK_DATA: false,
 }));
+vi.mock("../core/api/currencyCatalog", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../core/api/currencyCatalog")>(),
+  loadCurrencyCatalog: async () => ({
+    countries: [{ code: "IN", name: "India", currencies: ["INR"] }],
+    currencies: [{ code: "INR", name: "Indian Rupee", symbol: "₹", locale: "en-IN", fractionDigits: 2 }],
+    aliases: { india: "IN" },
+  }),
+}));
 vi.mock("@app/store", () => ({
   useRequireRole: vi.fn(),
   useAuth: () => ({ authUser: { role: "super_admin", email: "admin@example.test" } }),
@@ -42,6 +50,7 @@ vi.mock("@shared/ui", async (importOriginal) => ({
 
 import { VANILLA_DEFAULT_TENANT } from "../core/config/tenants/default";
 import { SuperAdminDashboard } from "../domains/tenant-governance/pages/SuperAdminDashboard";
+import { OnboardSuccessDialog } from "../domains/tenant-governance/modals/OnboardSuccessDialog";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -70,6 +79,20 @@ describe("super admin partner governance", () => {
     expect(container.textContent).toContain("No partners enrolled yet.");
     expect(container.textContent).not.toContain("General Healthcare Hospital");
     expect(container.textContent).toContain("No partner selected");
+  });
+
+  it("does not imply a submitted profile has provisioned a separate deployment", async () => {
+    await act(async () => root.render(<OnboardSuccessDialog
+      result={{
+        hospital: VANILLA_DEFAULT_TENANT,
+        doctor: VANILLA_DEFAULT_TENANT.doctor,
+        inviteUrl: "",
+      }}
+      onClose={vi.fn()}
+      onPreviewHospital={vi.fn()}
+    />));
+    expect(document.body.textContent).toContain("A separate application and database have not been provisioned.");
+    expect(document.body.textContent).toContain("Preview Hospital Profile");
   });
 
   it("opens current partner settings by name and saves feature governance", async () => {
@@ -110,6 +133,30 @@ describe("super admin partner governance", () => {
     expect(container.textContent).not.toContain("📹 Telehealth");
   });
 
+  it("allows the super admin to enable AI governance for one partner", async () => {
+    const partner = {
+      ...VANILLA_DEFAULT_TENANT,
+      id: "clinic-test",
+      name: "Synthetic Partner",
+      featureLimits: { ...VANILLA_DEFAULT_TENANT.features },
+      adminCustomization: { enabled: false, sections: [], features: [] },
+    };
+    mocks.listHospitals.mockResolvedValue([partner]);
+    mocks.getHospital.mockResolvedValue(partner);
+    mocks.updateHospitalFeatures.mockResolvedValue({ features: { enableAIGovernance: true } });
+    await act(async () => root.render(<SuperAdminDashboard />));
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Manage features for Synthetic Partner"]')!.click());
+    const label = [...document.querySelectorAll("label")].find((item) => item.textContent?.includes("AI Governance"))!;
+    const toggle = label.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(toggle.checked).toBe(false);
+    act(() => toggle.click());
+    const save = [...document.querySelectorAll("button")].find((item) => item.textContent?.includes("Save Feature Governance"))!;
+    await act(async () => save.click());
+    expect(mocks.updateHospitalFeatures).toHaveBeenCalledWith(
+      "clinic-test", { enableAIGovernance: true }, { enabled: false, sections: [], features: [] },
+    );
+  });
+
   it("keeps the editor open when saving fails", async () => {
     const partner = { ...VANILLA_DEFAULT_TENANT, id: "clinic-test", name: "Synthetic Partner" };
     mocks.listHospitals.mockResolvedValue([partner]);
@@ -130,12 +177,14 @@ describe("super admin partner governance", () => {
       ...VANILLA_DEFAULT_TENANT,
       id: "clinic-test",
       name: "Synthetic Partner",
+      currency: "INR",
+      currencySymbol: "₹",
       doctor: { ...VANILLA_DEFAULT_TENANT.doctor, email: "doctor@example.test" },
     };
     mocks.listHospitals.mockResolvedValue([partner]);
     mocks.updateHospital.mockResolvedValue({});
     await act(async () => root.render(<SuperAdminDashboard />));
-    act(() => container.querySelector<HTMLButtonElement>('button[title^="Update hospital branding"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('button[title^="Update hospital branding"]')!.click());
     const field = document.querySelector<HTMLInputElement>('input[placeholder="Google Business Profile Place ID"]')!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "place-test");

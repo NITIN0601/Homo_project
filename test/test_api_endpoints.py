@@ -18,15 +18,14 @@ from fastapi.testclient import TestClient
 from core.security import create_access_token
 from main import app
 from services.auth_service import _OTP_CACHE
+from services.data_store import INVENTORY_FILE, VISIT_SUMMARIES_FILE, load_json, save_json
+from services.supabase_service import HASHES_FILE, RECORDS_FILE
 
 
 class TestPhase1ApiEndpoints(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from services.data_store import INVENTORY_FILE, VISIT_SUMMARIES_FILE, load_json
-        from services.supabase_service import HASHES_FILE, RECORDS_FILE
-
         cls._orig_inventory = load_json(INVENTORY_FILE, default=[])
         cls._orig_records = load_json(RECORDS_FILE, default=[])
         cls._orig_hashes = load_json(HASHES_FILE, default=[])
@@ -40,9 +39,6 @@ class TestPhase1ApiEndpoints(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        from services.data_store import INVENTORY_FILE, VISIT_SUMMARIES_FILE, save_json
-        from services.supabase_service import HASHES_FILE, RECORDS_FILE
-
         save_json(INVENTORY_FILE, cls._orig_inventory)
         save_json(RECORDS_FILE, cls._orig_records)
         save_json(HASHES_FILE, cls._orig_hashes)

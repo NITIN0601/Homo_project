@@ -1,5 +1,5 @@
 import React, { Suspense } from "react";
-import { useNavigation } from "../store";
+import { useAuth, useNavigation } from "../store";
 import ProtectedRoute from "../../domains/iam-auth/components/ProtectedRoute";
 import HomePage from "../../domains/patient-engagement/pages/HomePage";
 
@@ -10,6 +10,7 @@ const CartPage = React.lazy(() => import("../../domains/dispensary-pharmacy/page
 const OrderMedicinePage = React.lazy(() => import("../../domains/dispensary-pharmacy/pages/OrderMedicinePage"));
 const VisitSummaryPage = React.lazy(() => import("../../domains/clinical-ehr/pages/VisitSummaryPage"));
 const AdminDashboard = React.lazy(() => import("../admin/AdminDashboard"));
+const StaffWorkspace = React.lazy(() => import("../admin/StaffWorkspace"));
 const SuperAdminDashboard = React.lazy(() => import("../../domains/tenant-governance/pages/SuperAdminDashboard"));
 const MobileWorkerPage = React.lazy(() => import("../../domains/clinical-ehr/pages/MobileWorkerPage"));
 const PrivacyPolicyPage = React.lazy(() => import("../../domains/patient-engagement/pages/PrivacyPolicyPage"));
@@ -26,6 +27,7 @@ export const PageLoader: React.FC = () => (
 
 export const AppRouter: React.FC = () => {
   const { activePage } = useNavigation();
+  const { authUser } = useAuth();
 
   return (
     <Suspense fallback={<PageLoader />}>
@@ -48,6 +50,7 @@ export const AppRouter: React.FC = () => {
           case "mobile-worker":
             return <MobileWorkerPage />;
           case "admin-dashboard":
+            if (authUser?.role === "staff") return <StaffWorkspace />;
             return (
               <ProtectedRoute requiredRole="admin">
                 <AdminDashboard />

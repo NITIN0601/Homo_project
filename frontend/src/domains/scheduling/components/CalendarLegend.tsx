@@ -32,14 +32,14 @@ export const CalendarLegend: React.FC<CalendarLegendProps> = ({ adminMode }) => 
           <LegendDot color="#fee2e2" borderColor="#fca5a5" label="Full Day Blocked (Click to Inspect/Unblock)" />
           <LegendDot color="#fef3c7" borderColor="#f59e0b" label="Partial Hours Blocked" />
           <LegendDot color="#fffbeb" borderColor="#fde68a" label="Sunday (Prior Appt Only)" />
-          <LegendDot color="#ea580c" label="Indian Festival / Holiday" />
+          <LegendDot color="#ea580c" label="Public Holiday" />
           <LegendDot color="#d6d3d1" label="Past Date" />
         </>
       ) : (
         <>
           <LegendDot color="#0f172a" label="Selected Date" border />
           <LegendDot color="#fffbeb" borderColor="#fde68a" label="Sunday (Prior Appt Only)" />
-          <LegendDot color="#ea580c" label="Indian Festival / Holiday" />
+          <LegendDot color="#ea580c" label="Public Holiday" />
           <LegendDot color="#fee2e2" borderColor="#fca5a5" label="Doctor OOO (All Day)" />
           <LegendDot color="#fffbeb" borderColor="#f59e0b" label="Partial Hours Blocked" />
           <LegendDot color="#7e22ce" label="Fully Booked" />

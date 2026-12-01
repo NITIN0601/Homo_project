@@ -11,7 +11,7 @@ export const AssignedPartnerGate: React.FC<{ children: React.ReactNode }> = ({ c
   const { authUser, logout } = useAuth();
   const { tenant, setTenantId } = useTenant();
   const [resolution, setResolution] = useState<Resolution | null>(null);
-  const user = !USE_MOCK_DATA && (authUser?.role === "admin" || authUser?.role === "patient")
+  const user = !USE_MOCK_DATA && (authUser?.role === "admin" || authUser?.role === "patient" || authUser?.role === "staff")
     ? authUser
     : null;
   const assignedId = user?.hospital_id?.trim().toLowerCase() || "";

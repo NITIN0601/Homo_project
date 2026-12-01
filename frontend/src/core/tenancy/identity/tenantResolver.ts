@@ -35,6 +35,11 @@ export function resolveTenantFromConfigs(
   if (!hostname) return undefined;
   const exactDomainMatch = tenants.find((tenant) => tenant.domain?.toLowerCase() === hostname);
   if (exactDomainMatch) return exactDomainMatch;
+  if (hostname.startsWith("www.")) {
+    const rootDomain = hostname.slice(4);
+    const wwwDomainMatch = tenants.find((tenant) => tenant.domain?.toLowerCase() === rootDomain);
+    if (wwwDomainMatch) return wwwDomainMatch;
+  }
   return tenants.find((tenant) =>
     tenant.subdomains?.some((subdomain) =>
       hostname === subdomain.toLowerCase() || hostname.startsWith(`${subdomain.toLowerCase()}.`),
@@ -89,19 +94,8 @@ export function resolveActiveHospitalTenant(ctx?: TenantResolutionContext): Hosp
   // ── 2. Option A: Domain / Subdomain Resolution ──────────────────────────────
   const hostname = (ctx.hostname || (typeof window !== "undefined" ? window.location.hostname : "")).toLowerCase().split(":")[0].replace(/\.$/, "");
   const tenants = Object.values(HOSPITAL_TENANTS) as HospitalTenantConfig[];
-  const exactDomainMatch = tenants.find((tenant) => tenant.domain?.toLowerCase() === hostname);
-  if (exactDomainMatch) return exactDomainMatch;
-
-  for (const tenant of tenants) {
-    // Subdomain matching
-    if (tenant.subdomains) {
-      for (const sub of tenant.subdomains) {
-        if (hostname.startsWith(`${sub.toLowerCase()}.`) || hostname === sub.toLowerCase()) {
-          return tenant;
-        }
-      }
-    }
-  }
+  const domainMatch = resolveTenantFromConfigs(tenants, { hostname });
+  if (domainMatch) return domainMatch;
 
   // ── 3. Fallback to default configured clinic tenant ─────────────────────────
   return DEFAULT_HOSPITAL_TENANT;

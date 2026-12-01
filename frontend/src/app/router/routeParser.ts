@@ -27,6 +27,9 @@ export const ROUTE_TITLE_MAP: Record<string, string> = {
   "/admin/supplies": "Dispensary Stock & Medical Supplies",
   "/admin/dispatches": "Logistics & PO Dispatches",
   "/admin/calendar": "Doctor Blocked Days & OOO Calendar",
+  "/admin/billing": "Consultation Billing & Invoices",
+  "/admin/customization": "Hospital Customization",
+  "/admin/team": "Partner Team & Roles",
 };
 
 export function parseRouteFromLocation(): ParsedRoute {
@@ -77,6 +80,8 @@ export function parseRouteFromLocation(): ParsedRoute {
   if (rawPath === "/admin/customization" || rawPath === "/admin/settings" || rawPath === "/customization") {
     return { page: "admin-dashboard", adminTab: "customization" };
   }
+  if (rawPath === "/admin/billing") return { page: "admin-dashboard", adminTab: "billing" };
+  if (rawPath === "/admin/team") return { page: "admin-dashboard", adminTab: "team" };
 
   // User / Patient routes
   if (rawPath === "/about") return { page: "about" };
@@ -114,6 +119,8 @@ export function getUrlForState(page: Page, adminTab?: AdminTab): string {
       case "dispatches":   return "/admin/dispatches";
       case "calendar":     return "/admin/calendar";
       case "customization": return "/admin/customization";
+      case "billing":      return "/admin/billing";
+      case "team":         return "/admin/team";
       case "dashboard":
       default:             return "/admin/dashboard";
     }

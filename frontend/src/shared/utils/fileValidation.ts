@@ -30,6 +30,10 @@ export function validateClinicalFile(file: File): { valid: boolean; error?: stri
     };
   }
 
+  if (file.size === 0) {
+    return { valid: false, error: "The selected file is empty." };
+  }
+
   // Check file size
   if (file.size > MAX_CLINICAL_FILE_SIZE_BYTES) {
     const sizeMb = (file.size / (1024 * 1024)).toFixed(1);

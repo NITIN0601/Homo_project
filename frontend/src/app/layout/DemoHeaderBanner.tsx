@@ -36,7 +36,7 @@ export const DemoHeaderBanner: React.FC = () => {
             {isSuperAdminPage
               ? "⚡ Super Admin"
               : isAdminPage
-              ? `🩺 Admin :${isAdminPort ? "5174" : port || "5173"}`
+              ? `${authUser?.role === "staff" ? "📦 Staff" : "🩺 Admin"} :${isAdminPort ? "5174" : port || "5173"}`
               : `👤 Patient :${isPatientPort ? "5173" : port || "5173"}`}
           </span>
           <span className="text-[10px] text-stone-400">▲</span>
@@ -58,7 +58,7 @@ export const DemoHeaderBanner: React.FC = () => {
             Mock Sandbox
           </span>
 
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-stone-300">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-stone-300">
             <span className="text-stone-400 font-mono">
               [localhost:{port || (isSuperAdminPage ? "5173" : isAdminRole ? "5174" : "5173")}]
             </span>
@@ -68,7 +68,7 @@ export const DemoHeaderBanner: React.FC = () => {
               {isSuperAdminPage
                 ? "⚡ Platform Super Admin Console"
                 : isAdminPage
-                ? `🩺 ${hospital.facilityLabel} Doctor Admin Console`
+                ? authUser?.role === "staff" ? "📦 Staff Workspace" : `🩺 ${hospital.facilityLabel} Doctor Admin Console`
                 : "👤 Patient Client Portal"}
             </strong>
             <span className="text-stone-400">
@@ -80,7 +80,7 @@ export const DemoHeaderBanner: React.FC = () => {
         {/* Right Side: 3-Dashboard Role Switchers and Direct Navigation */}
         <div className="flex items-center flex-wrap gap-2">
           {/* Quick-switch simulated identities */}
-          <div className="flex items-center gap-1 bg-stone-800/80 p-0.5 rounded-lg border border-stone-700/60 text-[10px]">
+          <div className="flex flex-wrap items-center gap-1 bg-stone-800/80 p-0.5 rounded-lg border border-stone-700/60 text-[10px]">
             <span className="px-1.5 text-stone-300 font-bold uppercase tracking-wider text-[9px] flex items-center gap-1">
               <span>⚡</span> Simulate Login:
             </span>
@@ -120,7 +120,7 @@ export const DemoHeaderBanner: React.FC = () => {
             {/* 3. Patient Role & Portal */}
             <button
               onClick={() => {
-                const account = MOCK_ACCOUNTS[DEMO_CREDENTIALS.PATIENT.email] || MOCK_ACCOUNTS["john@agastyahomoeo.com"];
+                const account = MOCK_ACCOUNTS[DEMO_CREDENTIALS.PATIENT.email];
                 if (account?.profile) {
                   login(account.profile);
                   navigateTo("home");
@@ -139,7 +139,7 @@ export const DemoHeaderBanner: React.FC = () => {
             {/* 4. Second Patient */}
             <button
               onClick={() => {
-                const account = MOCK_ACCOUNTS[DEMO_CREDENTIALS.PATIENT2.email] || MOCK_ACCOUNTS["priya@agastyahomoeo.com"];
+                const account = MOCK_ACCOUNTS[DEMO_CREDENTIALS.PATIENT2.email];
                 if (account?.profile) {
                   login(account.profile);
                   navigateTo("home");

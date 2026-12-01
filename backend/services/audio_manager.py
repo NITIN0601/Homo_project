@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -182,8 +183,6 @@ async def save_recording_stream(
 
 def sanitize_safe_id(raw_id: str) -> str:
     """Enforces strict alphanumeric identifiers to prevent directory traversal attacks."""
-    import re
-
     cleaned = re.sub(r"[^a-zA-Z0-9_\-]", "", raw_id)
     if not cleaned:
         raise ValueError("Invalid interaction identifier.")

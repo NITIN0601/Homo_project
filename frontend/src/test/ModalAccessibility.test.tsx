@@ -3,6 +3,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Modal } from "../shared/ui/Modal";
+import { Button } from "../shared/ui/Button";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -14,6 +15,52 @@ describe("modal keyboard accessibility", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+  });
+
+  describe("button loading accessibility", () => {
+    let container: HTMLDivElement;
+    let root: Root;
+
+    beforeEach(() => {
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+    });
+
+    afterEach(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    it("announces loading and restores the original button state afterward", () => {
+      const render = (loading: boolean) => act(() => root.render(
+        <Button isLoading={loading} loadingLabel="Saving appointment">Save</Button>,
+      ));
+      render(false);
+      const button = container.querySelector("button")!;
+      const status = container.querySelector('[role="status"]')!;
+      expect(button.disabled).toBe(false);
+      expect(status.textContent).toBe("");
+
+      render(true);
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+      expect(button.textContent).toBe("Save");
+      expect(status.textContent).toBe("Saving appointment");
+      expect(status.getAttribute("aria-live")).toBe("polite");
+
+      render(false);
+      expect(button.disabled).toBe(false);
+      expect(button.hasAttribute("aria-busy")).toBe(false);
+      expect(status.textContent).toBe("");
+    });
+
+    it("preserves caller-supplied busy and disabled state when not loading", () => {
+      act(() => root.render(<Button disabled aria-busy="true">Save</Button>));
+      const button = container.querySelector("button")!;
+      expect(button.disabled).toBe(true);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+    });
   });
 
   afterEach(() => {

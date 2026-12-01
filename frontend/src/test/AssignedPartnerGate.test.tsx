@@ -73,7 +73,7 @@ describe("connected partner assignment", () => {
     ));
   }
 
-  it.each(["patient", "admin"] as const)("loads the %s's assigned partner instead of a previous preview", async (role) => {
+  it.each(["patient", "admin", "staff"] as const)("loads the %s's assigned partner instead of a previous preview", async (role) => {
     mocks.user = { ...mocks.user!, role };
     await renderGate();
     expect(mocks.getHospital).toHaveBeenCalledWith(partner.id);
@@ -81,7 +81,7 @@ describe("connected partner assignment", () => {
     expect(container.textContent).not.toContain(preview.name);
   });
 
-  it.each(["patient", "admin"] as const)("blocks an unassigned %s and offers sign-out", async (role) => {
+  it.each(["patient", "admin", "staff"] as const)("blocks an unassigned %s and offers sign-out", async (role) => {
     mocks.user = { ...mocks.user!, role, hospital_id: undefined };
     await renderGate();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("no assigned partner");

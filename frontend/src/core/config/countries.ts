@@ -85,7 +85,7 @@ export const ALL_COUNTRY_CODES: CountryCode[] = [
   { code: "JM", iso3: "JAM", dial: "+1",   flag: "🇯🇲", name: "Jamaica" },
   { code: "TT", iso3: "TTO", dial: "+1",   flag: "🇹🇹", name: "Trinidad & Tobago" },
   { code: "IL", iso3: "ISR", dial: "+972", flag: "🇮🇱", name: "Israel" },
-  { code: "JOR",iso3: "JOR", dial: "+962", flag: "🇯🇴", name: "Jordan" },
+  { code: "JO", iso3: "JOR", dial: "+962", flag: "🇯🇴", name: "Jordan" },
   { code: "LB", iso3: "LBN", dial: "+961", flag: "🇱🇧", name: "Lebanon" },
   { code: "IQ", iso3: "IRQ", dial: "+964", flag: "🇮🇶", name: "Iraq" },
   { code: "AF", iso3: "AFG", dial: "+93",  flag: "🇦🇫", name: "Afghanistan" },

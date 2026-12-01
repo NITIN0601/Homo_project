@@ -12,6 +12,18 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 
+def _sanitize_text(value: object) -> object:
+    if isinstance(value, str):
+        return html.escape(value.strip())
+    return value
+
+
+def _sanitize_transaction_ref(value: object) -> object:
+    if isinstance(value, str):
+        return re.sub(r"[^A-Za-z0-9_-]", "", value.strip())
+    return value
+
+
 class PaymentValidateRequest(BaseModel):
     method: str = Field(..., description="Payment method: visa, mastercard, card, upi, vpa")
     value: str = Field(..., description="Card number (with/without spaces) or UPI VPA (e.g. username@bank)")
@@ -24,6 +36,10 @@ class CreateConsultationInvoiceRequest(BaseModel):
     doctorName: str = Field(..., min_length=1, max_length=150)
     appointmentId: str | None = Field(default=None, max_length=64)
     issueDate: str | None = Field(default=None, max_length=50)
+    visitDate: str | None = Field(default=None, max_length=50)
+    issuedAt: str | None = Field(default=None, max_length=50)
+    consultationType: Literal["In-Person Hospital Visit", "Online Tele-Consultation", "Follow-up Review"] | None = None
+    notes: str | None = Field(default=None, max_length=1000)
     amount: float = Field(..., gt=0, le=10_000_000, description="Amount must be strictly positive")
     currency: str | None = Field(
         default=None, max_length=10, description="Billing currency e.g. INR, USD, GBP, AED, EUR (resolved from onboarded hospital)"
@@ -31,6 +47,7 @@ class CreateConsultationInvoiceRequest(BaseModel):
     currencySymbol: str | None = Field(
         default=None, max_length=10, description="Display symbol e.g. ₹, $, £, AED, € (resolved from onboarded hospital)"
     )
+    currencyAmountConfirmed: bool = Field(default=False)
     hospital_id: str | None = Field(default=None, max_length=64, description="Onboarded hospital entity ID")
     status: Literal["pending", "processing", "paid", "cancelled"] = Field(default="pending")
     description: str = Field(..., max_length=1000)
@@ -38,19 +55,15 @@ class CreateConsultationInvoiceRequest(BaseModel):
     paymentMethod: Literal["upi", "card", "netbanking", "cash"] | None = Field(default=None)
     paidAt: str | None = Field(default=None, max_length=50)
 
-    @field_validator("patientName", "doctorName", "description", mode="before")
+    @field_validator("patientName", "doctorName", "description", "notes", mode="before")
     @classmethod
     def sanitize_text(cls, v: object) -> object:
-        if isinstance(v, str):
-            return html.escape(v.strip())
-        return v
+        return _sanitize_text(v)
 
     @field_validator("transactionRef", mode="before")
     @classmethod
     def sanitize_transaction_ref(cls, v: object) -> object:
-        if isinstance(v, str):
-            return re.sub(r"[^A-Za-z0-9_-]", "", v.strip())
-        return v
+        return _sanitize_transaction_ref(v)
 
 
 class UpdateConsultationInvoiceRequest(BaseModel):
@@ -68,16 +81,12 @@ class UpdateConsultationInvoiceRequest(BaseModel):
     @field_validator("transactionRef", mode="before")
     @classmethod
     def sanitize_transaction_ref(cls, v: object) -> object:
-        if isinstance(v, str):
-            return re.sub(r"[^A-Za-z0-9_-]", "", v.strip())
-        return v
+        return _sanitize_transaction_ref(v)
 
     @field_validator("description", "customPatientUpi", "bankName", mode="before")
     @classmethod
     def sanitize_text(cls, v: object) -> object:
-        if isinstance(v, str):
-            return html.escape(v.strip())
-        return v
+        return _sanitize_text(v)
 
 
 class OrderItem(BaseModel):
@@ -91,13 +100,12 @@ class OrderItem(BaseModel):
     @field_validator("name", "potency", "form", mode="before")
     @classmethod
     def sanitize_string_fields(cls, v: object) -> object:
-        if isinstance(v, str):
-            return html.escape(v.strip())
-        return v
+        return _sanitize_text(v)
 
 
 class CreateOrderRequest(BaseModel):
     id: str | None = Field(default=None, max_length=64)
+    hospital_id: str | None = Field(default=None, max_length=64)
     patientId: str | None = Field(default=None, max_length=64)
     customerName: str | None = Field(default=None, max_length=150)
     customerEmail: str | None = Field(default=None, max_length=150)
@@ -112,6 +120,4 @@ class CreateOrderRequest(BaseModel):
     @field_validator("customerName", "customerEmail", "customerPhone", mode="before")
     @classmethod
     def sanitize_customer_fields(cls, v: object) -> object:
-        if isinstance(v, str):
-            return html.escape(v.strip())
-        return v
+        return _sanitize_text(v)

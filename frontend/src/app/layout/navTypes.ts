@@ -1,4 +1,4 @@
-export type PrimaryAdminGroup = "dashboard" | "appointments" | "patients" | "supplies" | "customization";
+export type PrimaryAdminGroup = "dashboard" | "appointments" | "patients" | "supplies" | "customization" | "team";
 
 export interface AdminNavStats {
   todayAppts: number;

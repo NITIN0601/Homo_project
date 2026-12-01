@@ -38,8 +38,8 @@ export interface SchedulingContextValue {
   getBlockedEntriesForDate: (date: string) => BlockedCalendarDate[];
   bookAppointment: (apt: BookedAppointment) => Promise<BookedAppointment>;
   recordAppointment: (apt: BookedAppointment) => void;
-  cancelAppointment: (id: string) => void;
-  updateAppointmentStatus: (id: string, status: BookedAppointment["status"]) => void;
+  cancelAppointment: (id: string) => Promise<void>;
+  updateAppointmentStatus: (id: string, status: BookedAppointment["status"]) => Promise<void>;
   getBookedSlotsForDate: (dateYMD: string) => string[];
   isSlotBooked: (dateYMD: string, slot24: string) => boolean;
 }

@@ -4,6 +4,7 @@ Handles patient EHR records, audio consultation streaming with HMAC watermarking
 anti-spam duplicate hash checks, and Gemini multi-LLM classical homeopathy parsing.
 """
 
+import json
 import logging
 from typing import Any
 
@@ -14,7 +15,6 @@ from core.security import (
     get_current_user,
     require_permission,
     verify_access_token,
-    verify_local_jwt,
 )
 from fastapi import (
     APIRouter,
@@ -25,16 +25,19 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     UploadFile,
     status,
 )
 from schemas.clinical import (
+    AIProviderCatalog,
     FileHashRequest,
     JevRepertorizeRequest,
     PatientRecordCreate,
     TextParseRequest,
     TypeSafeJevClassifyRequest,
 )
+from services.ai_provider_catalog import get_ai_provider_catalog
 from services.data_store import (
     get_all_visit_summaries,
     get_patient_medical_file,
@@ -42,6 +45,7 @@ from services.data_store import (
     save_visit_summary,
 )
 from services.llm_scribe import parse_clinical_text_to_case_analysis
+from services.ai_governance import require_tenant_ai_enabled
 from services.supabase_service import (
     check_and_insert_file_hash,
     fetch_patient_records,
@@ -56,6 +60,37 @@ logger = logging.getLogger("clinical_records_routes")
 router = APIRouter(tags=["Clinical Records & AI Scribe"])
 
 
+async def reject_client_ai_credentials(request: Request) -> None:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json" and not (
+        content_type.startswith("application/") and content_type.endswith("+json")
+    ):
+        raise HTTPException(status_code=415, detail="A JSON request is required.")
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return
+    credential_fields = {"api_key", "apiKey", "llm_api_key", "llmApiKey", "provider_api_key", "providerApiKey"}
+    pending = [payload]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            if credential_fields.intersection(value):
+                raise HTTPException(status_code=400, detail="Client-supplied AI credentials are not supported.")
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+
+
+@router.get("/ai/providers", response_model=AIProviderCatalog, summary="List planned clinical AI providers")
+async def list_ai_providers(
+    response: Response,
+    user: dict[str, Any] = Depends(require_permission("clinical.records.manage")),
+) -> AIProviderCatalog:
+    response.headers["Cache-Control"] = "no-store"
+    return get_ai_provider_catalog()
+
+
 @router.post(
     "/ai/parse-homeopathy",
     summary="Universal AI Parsing: Map raw text/dictation into Classical Homeopathy JSON",
@@ -63,7 +98,9 @@ router = APIRouter(tags=["Clinical Records & AI Scribe"])
 async def parse_text_to_homeopathy(
     req: TextParseRequest,
     user: dict[str, Any] = Depends(require_permission("clinical.records.manage")),
+    _credentials: None = Depends(reject_client_ai_credentials),
 ):
+    require_tenant_ai_enabled(user)
     if not settings.USE_MOCK_DATA:
         raise HTTPException(
             status_code=503,
@@ -169,7 +206,7 @@ async def get_patient_records(
                 detail="Invalid Authorization header format. Expected 'Bearer <token>'.",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        user = verify_local_jwt(parts[1])
+        user = verify_access_token(parts[1])
         if user and user.get("mfa_pending"):
             user = None
         if user and user.get("role") == "super_admin":
@@ -258,7 +295,6 @@ async def process_consultation(
     doctor_notes: str | None = Form(None),
     provider: str = Form("gemini"),
     model: str | None = Form(None),
-    api_key: str | None = Form(None),
     user: dict[str, Any] = Depends(require_permission("clinical.records.manage")),
 ):
     raise HTTPException(
@@ -374,6 +410,8 @@ async def add_visit_summary_endpoint(payload: dict[str, Any], authorization: str
     if not patient_id:
         raise HTTPException(status_code=400, detail="Missing patientId")
     user = check_phi_access_permission(patient_id, authorization, "clinical.records.manage")
+    if user.get("role") not in ("admin", "staff"):
+        raise HTTPException(status_code=403, detail="Clinical record management permission is required.")
     actor_id = user.get("sub") or user.get("id")
     if not isinstance(actor_id, str) or not actor_id:
         raise HTTPException(status_code=403, detail="Authenticated staff identity is missing.")
@@ -441,6 +479,7 @@ async def jev_classify_endpoint(
     Evaluates clinical state using TypeSafe AI's Jev Model via TypeSafeClassifier.
     Returns typed answers, calibrated probabilities, and categorical distributions.
     """
+    require_tenant_ai_enabled(user)
     if not settings.USE_MOCK_DATA:
         raise HTTPException(status_code=503, detail="Clinical classification is unavailable pending clinical validation.")
     result = classify_clinical_state_with_jev(req.state, req.custom_questions)
@@ -460,6 +499,7 @@ async def jev_repertorize_endpoint(
     """
     Evaluates clinical symptoms and state through TypeSafe AI's Jev decision model.
     """
+    require_tenant_ai_enabled(user)
     if not settings.USE_MOCK_DATA:
         raise HTTPException(status_code=503, detail="Clinical classification is unavailable pending clinical validation.")
     if req.state:
@@ -502,7 +542,7 @@ async def upload_prescription_alias_endpoint(
             headers={"WWW-Authenticate": "Bearer"},
         )
     token = authorization.split("Bearer ", 1)[1].strip()
-    user = verify_local_jwt(token)
+    user = verify_access_token(token)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

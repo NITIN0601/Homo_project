@@ -1,14 +1,9 @@
 /**
- * ─── VoiceStudio Client & Clinical Transcription Service ───────────────────────
- * Open-source integration for debpalash/VoiceStudio (port 3900)
- *
- * Supports file-based audio transcription with:
- *   • Auto-Language Detection
- *   • Specific support for Tamil (ta), Kannada (kn), Hindi (hi), English (en), French (fr)
- *   • Clinical Entity Parsing for Doctor Consultation Approval
+ * ─── VoiceStudio Synthetic Demonstration ─────────────────────────────────────
+ * Real audio transcription and clinical processing are unavailable.
  */
 
-import { BACKEND, VOICE_STUDIO, HOSPITAL, DOCTOR, USE_MOCK_DATA } from "../../../core/config";
+import { VOICE_STUDIO, HOSPITAL, DOCTOR, USE_MOCK_DATA } from "../../../core/config";
 import { formatDateShort, formatDateISO } from "../../../shared/utils/format";
 import type { PrescribedRemedyItem, VisitSummaryRecord, HomeopathicCaseRecord, UserProfile } from "@core/types";
 import { modelProviderManager, type LLMGenerationResult } from "./modelProviders";
@@ -17,14 +12,7 @@ export interface VoiceStudioTranscriptionResult {
   text: string;
   language: string;
   detectedLanguageLabel: string;
-  durationSeconds: number;
-  computeTimeMs: number;
-  rtf: number; // Real-Time Factor (computeSeconds / durationSeconds)
-  confidence: number;
-  source: "voicestudio-daemon" | "fallback-engine";
-  beamSearchMode: "explicit-conditioned" | "auto-detection-head";
-  caseRecord?: HomeopathicCaseRecord;
-  telemetry?: any;
+  source: "synthetic-demo";
 }
 
 export interface VoiceStudioEvalMetric {
@@ -68,147 +56,27 @@ export const LANGUAGE_LABELS: Record<string, string> = {
   hi: "Hindi (हिन्दी)",
   en: "English",
   fr: "French (Français)",
-  auto: "Auto-Detected",
+  auto: "Default sample",
 };
 
 
 /**
- * Transcribe and process consultation audio.
- * Routes audio through the FastAPI server (POST /api/v1/consultations/transcribe-and-structure)
- * on the Admin PC where VoiceStudio daemon is hosted, avoiding the 127.0.0.1 port trap on iPad/remote Wi-Fi devices.
+ * Returns a fixed sample without reading or sending the supplied audio.
  */
 export async function transcribeAudioFile(
-  audioBlob: Blob,
-  preferredLanguage: string = "auto",
-  patientName?: string
+  _audioBlob: Blob,
+  preferredLanguage: string = "auto"
 ): Promise<VoiceStudioTranscriptionResult> {
   if (!USE_MOCK_DATA) {
     throw new Error("Voice Studio is unavailable in real-data mode until secure transcription and retention are supported.");
   }
-  const startTime = performance.now();
-  const isExplicit = preferredLanguage && preferredLanguage !== "auto";
-
-  // 1. Primary: Route via FastAPI Server on Admin PC (transcribe-and-structure)
-  try {
-    const formData = new FormData();
-    formData.append("file", audioBlob, "doctor_consultation.webm");
-    formData.append("interaction_id", `encounter_${Date.now()}`);
-    formData.append("language", preferredLanguage || "auto");
-    formData.append("patient_name", patientName || "Consultation Patient");
-    formData.append("retain_recording", "true");
-
-    const timeoutMs = Math.max(60000, Math.min(600000, Math.round((audioBlob.size / 16000) * 1500)));
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    const backendUrl = `${BACKEND.BASE_URL}/consultations/transcribe-and-structure`;
-    const res = await fetch(backendUrl, {
-      method: "POST",
-      body: formData,
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-
-    const computeTimeMs = Math.round(performance.now() - startTime);
-
-    if (res.ok) {
-      const data = await res.json();
-      const detectedLang = data.metadata?.speech_language?.original || data.language || (isExplicit ? preferredLanguage : "en");
-      const durationSeconds = data.duration || Math.max(5, Math.round(audioBlob.size / 16000)) || 15;
-      const rtf = Number((computeTimeMs / (durationSeconds * 1000)).toFixed(3));
-      const transcriptText = data.metadata?.raw_transcript ||
-                             data.clinical_summary?.conversation_summary ||
-                             data.text ||
-                             "";
-
-      return {
-        text: transcriptText,
-        language: detectedLang,
-        detectedLanguageLabel: isExplicit
-          ? `${LANGUAGE_LABELS[detectedLang] || detectedLang} (Doctor Selected - Optimal Precision)`
-          : `${LANGUAGE_LABELS[detectedLang] || detectedLang} (VoiceStudio Host Auto-Detected)`,
-        durationSeconds,
-        computeTimeMs,
-        rtf,
-        confidence: isExplicit ? 0.98 : 0.93,
-        source: "voicestudio-daemon",
-        beamSearchMode: isExplicit ? "explicit-conditioned" : "auto-detection-head",
-        caseRecord: data,
-      };
-    }
-  } catch {
-    // FastAPI server on Admin PC unavailable or offline
-  }
-
-  // 2. Secondary fallback: direct local VoiceStudio if running in local standalone dev environment
-  try {
-    const formData = new FormData();
-    formData.append("file", audioBlob, "doctor_consultation.webm");
-    formData.append("model", "whisper-1");
-    formData.append("response_format", "verbose_json");
-    if (preferredLanguage && preferredLanguage !== "auto") {
-      formData.append("language", preferredLanguage);
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-    const res = await fetch(`${VOICE_STUDIO.HTTP_BASE_URL}${VOICE_STUDIO.TRANSCRIPTION_ENDPOINT}`, {
-      method: "POST",
-      body: formData,
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
-
-    const computeTimeMs = Math.round(performance.now() - startTime);
-
-    if (res.ok) {
-      const data = await res.json();
-      const detectedLang = data.language || (isExplicit ? preferredLanguage : "en");
-      const durationSeconds = data.duration || Math.max(5, Math.round(audioBlob.size / 16000)) || 15;
-      const rtf = Number((computeTimeMs / (durationSeconds * 1000)).toFixed(3));
-
-      return {
-        text: data.text || "",
-        language: detectedLang,
-        detectedLanguageLabel: isExplicit
-          ? `${LANGUAGE_LABELS[detectedLang] || detectedLang} (Doctor Selected - Optimal Precision)`
-          : `${LANGUAGE_LABELS[detectedLang] || detectedLang} (VoiceStudio Auto-Detected)`,
-        durationSeconds,
-        computeTimeMs,
-        rtf,
-        confidence: isExplicit ? 0.98 : 0.93,
-        source: "voicestudio-daemon",
-        beamSearchMode: isExplicit ? "explicit-conditioned" : "auto-detection-head",
-      };
-    }
-  } catch {
-    // VoiceStudio local daemon offline
-  }
-
-  // 3. Resilient fallback engine with benchmarked harness metrics
-  const computeTimeMs = isExplicit ? 280 : 540;
-  return getSimulatedFallbackTranscription(preferredLanguage, audioBlob, computeTimeMs);
+  return getSimulatedFallbackTranscription(preferredLanguage);
 }
 
 /**
- * Simulated clinical consultations in Telugu, Tamil, Kannada, Hindi, French, and English
- * for seamless testing when VoiceStudio daemon is not actively running.
+ * Fixed sample consultations for the synthetic demonstration.
  */
-function getSimulatedFallbackTranscription(
-  requestedLanguage: string,
-  audioBlob: Blob,
-  computeTimeMs: number = 320
-): VoiceStudioTranscriptionResult {
-  const isExplicit = requestedLanguage && requestedLanguage !== "auto";
-
-  // If auto, randomly select or default based on typical clinical profiles
-  let lang = requestedLanguage;
-  if (!isExplicit) {
-    const samplePool = ["te", "ta", "kn", "hi", "en", "fr"];
-    lang = samplePool[Math.floor(Math.random() * samplePool.length)];
-  }
-
+function getSimulatedFallbackTranscription(requestedLanguage: string): VoiceStudioTranscriptionResult {
   const sampleTranscripts: Record<string, string> = {
     te: "రోగికి గత 4 రోజులుగా తీవ్రమైన గ్యాస్ సమస్య, తలనొప్పి మరియు అజీర్తి లక్షణాలు ఉన్నాయి. ఉదయం వేళలో వికారం ఎక్కువగా ఉంటోంది. నక్స్ వామికా 30C గుళికలను రోజుకు రెండుసార్లు భోజనం తర్వాత 14 రోజుల పాటు తీసుకోవాలి. కాఫీ, కారమైన ఆహారాలకు దూరంగా ఉండండి. డాక్టర్ నోట్: అధిక ఒత్తిడి మరియు ఆహార నియమాలు పాటించకపోవడం వల్ల ఈ సమస్య వచ్చింది, రెండు వారాల తర్వాత సంప్రదించండి.",
     ta: "நோயாளிக்கு கடந்த 3 நாட்களாக கடுமையான ஒற்றைத் தலைவலி மற்றும் குமட்டல் உள்ளது. காலையில் எழுந்தவுடன் வலி அதிகரிக்கிறது. பெல்லடோனா 200C மாத்திரைகளை ஒரு நாளைக்கு மூன்று வேளை உணவுக்குப் பிறகு 7 நாட்களுக்கு உட்கொள்ள வேண்டும். காபி மற்றும் காரமான உணவுகளைத் தவிர்க்கவும். மருத்துவர் குறிப்பு: பித்தக் கோளாறு காரணமாக தலைவலி நீடிக்கிறது, அடுத்த வாரம் மறுபரிசீலனை தேவை.",
@@ -218,22 +86,13 @@ function getSimulatedFallbackTranscription(
     en: "Patient presents with persistent gastric heaviness, acid reflux, and morning headache aggravated by mental fatigue. Prescribing Nux Vomica 30C, 4 globules twice daily after meals for 14 days. Advised to avoid caffeine and camphor 30 minutes before remedies. Doctor clinical note: Symptoms correlate with irregular work hours and dietary indiscretion; follow up in 2 weeks.",
   };
 
-  const text = sampleTranscripts[lang] || sampleTranscripts.en;
-  const durationSeconds = Math.max(5, Math.round(audioBlob.size / 14000) || 15);
-  const rtf = Number((computeTimeMs / (durationSeconds * 1000)).toFixed(3));
+  const lang = Object.hasOwn(sampleTranscripts, requestedLanguage) ? requestedLanguage : "en";
 
   return {
-    text,
+    text: sampleTranscripts[lang],
     language: lang,
-    detectedLanguageLabel: isExplicit
-      ? `${LANGUAGE_LABELS[lang] || lang} (Doctor Selected - Optimal Precision)`
-      : `${LANGUAGE_LABELS[lang] || lang} (VoiceStudio Auto-Detected)`,
-    durationSeconds,
-    computeTimeMs,
-    rtf,
-    confidence: isExplicit ? 0.98 : 0.93,
-    source: "fallback-engine",
-    beamSearchMode: isExplicit ? "explicit-conditioned" : "auto-detection-head",
+    detectedLanguageLabel: `${LANGUAGE_LABELS[lang]} (Synthetic sample; not detected)`,
+    source: "synthetic-demo",
   };
 }
 
@@ -505,9 +364,8 @@ export function parseConsultationText(
 }
 
 /**
- * Multi-LLM Clinical Scribe Pipeline:
- * Uses active ModelProvider (Gemini, Groq, OpenAI, Claude, Ollama, etc.)
- * to structure raw VoiceStudio speech into strict Classical Homeopathy JSON.
+ * Structures synthetic demo transcripts using the built-in engine.
+ * Real-data mode is unavailable.
  */
 export async function parseConsultationTextWithLLM(
   transcript: string,

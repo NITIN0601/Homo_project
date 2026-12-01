@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi.testclient import TestClient
 from main import app
-from services.google_places_reviews import GoogleReviewsUnavailable, fetch_google_places_reviews
+from services.google_places_reviews import GooglePlaceReviews, GoogleReviewsUnavailable, fetch_google_places_reviews
 
 PLACE_RESPONSE = {
     "rating": 4.5,
@@ -73,8 +73,6 @@ class TestGoogleReviewsRoute(unittest.TestCase):
         self.client = TestClient(app)
 
     def test_guest_request_uses_only_the_requested_tenants_configured_place(self):
-        from services.google_places_reviews import GooglePlaceReviews
-
         hospitals = {
             "clinic-a": {"features": {"enableGoogleReviews": True}, "contact": {"googlePlaceId": "place-a"}},
             "clinic-b": {"features": {"enableGoogleReviews": True}, "contact": {"googlePlaceId": "place-b"}},

@@ -1,11 +1,11 @@
-import React, { useState } from "react";
-import { Modal, Select, Button } from "../../../shared/ui";
+import React, { useRef, useState } from "react";
+import { Modal, Button } from "../../../shared/ui";
 
 interface AppointmentCancellationModalProps {
   isOpen: boolean;
   appointmentId: string | null;
   onClose: () => void;
-  onConfirmCancel: (appointmentId: string, reason: string) => void;
+  onConfirmCancel: (appointmentId: string) => Promise<void>;
 }
 
 export const AppointmentCancellationModal: React.FC<AppointmentCancellationModalProps> = ({
@@ -14,21 +14,40 @@ export const AppointmentCancellationModal: React.FC<AppointmentCancellationModal
   onClose,
   onConfirmCancel,
 }) => {
-  const [reason, setReason] = useState("Patient requested reschedule");
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState("");
+  const savingRef = useRef(false);
 
   if (!appointmentId) return null;
 
-  const handleConfirm = () => {
-    onConfirmCancel(appointmentId, reason);
+  const handleClose = () => {
+    if (savingRef.current) return;
+    setError("");
     onClose();
+  };
+
+  const handleConfirm = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setIsSaving(true);
+    setError("");
+    try {
+      await onConfirmCancel(appointmentId);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to cancel the appointment.");
+    } finally {
+      savingRef.current = false;
+      setIsSaving(false);
+    }
   };
 
   return (
     <Modal
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleClose}
       title="Cancel Patient Appointment"
-      subtitle="Please provide a reason for the record and patient history."
+      subtitle="Confirm the appointment cancellation."
       size="sm"
       footer={
         <div className="flex justify-end gap-2 w-full">
@@ -36,7 +55,8 @@ export const AppointmentCancellationModal: React.FC<AppointmentCancellationModal
             type="button"
             variant="ghost"
             size="sm"
-            onClick={onClose}
+            onClick={handleClose}
+            disabled={isSaving}
           >
             Keep Appointment
           </Button>
@@ -45,6 +65,7 @@ export const AppointmentCancellationModal: React.FC<AppointmentCancellationModal
             variant="danger"
             size="sm"
             onClick={handleConfirm}
+            isLoading={isSaving}
           >
             Confirm Cancellation
           </Button>
@@ -52,18 +73,8 @@ export const AppointmentCancellationModal: React.FC<AppointmentCancellationModal
       }
     >
       <div className="p-4 sm:p-6 space-y-4 text-xs">
-        <Select
-          label="Cancellation Reason:"
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          options={[
-            { value: "Patient requested reschedule", label: "Patient requested reschedule" },
-            { value: "Patient unwell / unable to travel", label: "Patient unwell / unable to travel" },
-            { value: "Doctor emergency CME / OOO leave", label: "Doctor emergency CME / OOO leave" },
-            { value: "Patient no-show at scheduled time", label: "Patient no-show at scheduled time" },
-            { value: "Switched to online tele-consultation", label: "Switched to online tele-consultation" },
-          ]}
-        />
+        <p>Cancellation reasons are not currently recorded.</p>
+        {error && <p role="alert" className="text-rose-700">{error}</p>}
       </div>
     </Modal>
   );

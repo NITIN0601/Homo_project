@@ -3,7 +3,7 @@
  * Central navigation routes, labels, emojis, badges, and aria attributes
  * shared between Desktop NavBar, Mobile Header Navigation, and Mobile BottomNav.
  */
-import type { Page } from "@core/types";
+import type { AdminTab, Page } from "@core/types";
 
 export interface NavItemConfig {
   id: Page;
@@ -44,6 +44,13 @@ export const PATIENT_NAV_ITEMS: readonly NavItemConfig[] = [
     ariaLabel: "Navigate to Appointments",
   },
   {
+    id: "order-medicine",
+    label: "Pharmacy",
+    shortLabel: "Pharmacy",
+    emoji: "💊",
+    ariaLabel: "Navigate to Pharmacy",
+  },
+  {
     id: "visit-summary",
     label: "My Summary",
     shortLabel: "Summary",
@@ -52,20 +59,55 @@ export const PATIENT_NAV_ITEMS: readonly NavItemConfig[] = [
   },
 ] as const;
 
-export const ADMIN_NAV_ITEMS: readonly NavItemConfig[] = [
+export interface AdminNavItemConfig {
+  id: AdminTab;
+  tabs: readonly AdminTab[];
+  shortLabel: string;
+  emoji: string;
+  ariaLabel: string;
+}
+
+export const ADMIN_NAV_ITEMS: readonly AdminNavItemConfig[] = [
   {
-    id: "admin-dashboard",
-    label: "Doctor Practice Console",
+    id: "dashboard",
+    tabs: ["dashboard"],
     shortLabel: "Admin",
     emoji: "🩺",
-    badge: "Single Console",
     ariaLabel: "Navigate to Doctor Practice Console",
   },
   {
     id: "appointments",
-    label: "Appointments",
+    tabs: ["appointments", "calendar"],
     shortLabel: "Appt.",
     emoji: "📅",
-    ariaLabel: "Navigate to Appointments",
+    ariaLabel: "Navigate to admin appointments",
+  },
+  {
+    id: "patients",
+    tabs: ["patients", "billing"],
+    shortLabel: "Patients",
+    emoji: "👥",
+    ariaLabel: "Navigate to patient records",
+  },
+  {
+    id: "inventory",
+    tabs: ["inventory", "dispatches"],
+    shortLabel: "Supplies",
+    emoji: "📦",
+    ariaLabel: "Navigate to medical supplies",
+  },
+  {
+    id: "customization",
+    tabs: ["customization"],
+    shortLabel: "Settings",
+    emoji: "⚙️",
+    ariaLabel: "Navigate to customization",
+  },
+  {
+    id: "team",
+    tabs: ["team"],
+    shortLabel: "Team",
+    emoji: "🧑‍🤝‍🧑",
+    ariaLabel: "Navigate to partner team",
   },
 ] as const;

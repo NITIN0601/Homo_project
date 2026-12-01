@@ -18,13 +18,14 @@ const LIVE_BACKEND_BASE_URL = (
   process.env.LIVE_BACKEND_BASE_URL ?? "http://127.0.0.1:8000/api/v1"
 ).replace(/\/$/, "");
 
-const createMockAuth = (role: "super_admin" | "admin" | "patient" | null, name = "Test User"): AuthContextValue => ({
+const createMockAuth = (role: "super_admin" | "admin" | "patient" | null, name = "Test User", tenantRole?: string): AuthContextValue => ({
   authUser: role
     ? {
       id: `usr-${role}`,
       name,
       email: `${role}@clinic.org`,
       role,
+      tenant_role: tenantRole,
     }
     : null,
   isAuthModalOpen: false,
@@ -60,13 +61,27 @@ describe("End-to-End Dashboard & UI Component Verification", () => {
   });
 
   describe("2. Doctor / Admin Dashboard & Tabs (src/pages/AdminDashboard.tsx)", () => {
-    it("renders Doctor Console and quick shortcut actions", () => {
-      const html = renderWithProviders(<AdminDashboard />, createMockAuth("admin", "Dr. Lead Physician"));
-      expect(html).toContain("Doctor Console");
-      expect(html).toContain("Doctor Admin Access");
+    it("shows the signed-in administrator instead of the clinic's configured doctor", () => {
+      const html = renderWithProviders(<AdminDashboard />, createMockAuth("admin", "Alex Admin", "tenant_admin"));
+      expect(html).toContain("Partner Console");
+      expect(html).toContain("Tenant Admin");
+      expect(html).toMatch(/Signed in as (?:<!-- -->)?Alex Admin/);
+      expect(html).not.toContain("Doctor Admin Access");
+      expect(html).not.toContain("📍 Location:");
+      expect(html).not.toContain("📞 Phone:");
       expect(html).toContain("Doctor Quick Shortcuts");
       expect(html).toContain("Upload Prescription");
       expect(html).toContain("Doctor OOO Leave");
+    });
+
+    it("labels admin accounts without a tenant role and platform administrators accurately", () => {
+      const adminHtml = renderWithProviders(<AdminDashboard />, createMockAuth("admin", "Demo Admin"));
+      expect(adminHtml).toContain("Partner Administrator");
+      expect(adminHtml).toMatch(/Signed in as (?:<!-- -->)?Demo Admin/);
+
+      const platformHtml = renderWithProviders(<AdminDashboard />, createMockAuth("super_admin", "Global Admin"));
+      expect(platformHtml).toContain("Platform Administrator");
+      expect(platformHtml).toMatch(/Signed in as (?:<!-- -->)?Global Admin/);
     });
 
     it("renders CalendarTab with MonthGrid, blocked dates, and Block Dates modal triggers", () => {

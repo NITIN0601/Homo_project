@@ -20,6 +20,7 @@ export interface InvoiceSummaryMetricsProps {
   currency?: string;
   currencySymbol?: string;
   className?: string;
+  hasOtherCurrency?: boolean;
 }
 
 export const InvoiceSummaryMetrics: React.FC<InvoiceSummaryMetricsProps> = ({
@@ -27,8 +28,9 @@ export const InvoiceSummaryMetrics: React.FC<InvoiceSummaryMetricsProps> = ({
   currency,
   currencySymbol,
   className = "",
+  hasOtherCurrency = false,
 }) => {
-  const fmt = (amt: number) => formatCurrency(amt, currency, currencySymbol);
+  const fmt = (amt: number) => hasOtherCurrency ? "See invoices by currency" : formatCurrency(amt, currency, currencySymbol);
   const billed = metrics.totalBilledAmount ?? metrics.totalBilledINR ?? 0;
   const pending = metrics.totalPendingAmount ?? metrics.totalPendingINR ?? 0;
   const paid = metrics.totalPaidAmount ?? metrics.totalPaidINR ?? 0;

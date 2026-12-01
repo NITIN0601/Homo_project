@@ -340,6 +340,43 @@ CREATE INDEX IF NOT EXISTS idx_patient_feedback_tenant_submitted
 CREATE INDEX IF NOT EXISTS idx_patient_feedback_patient
     ON public.patient_feedback (hospital_id, patient_id);
 
+CREATE TABLE IF NOT EXISTS public.partner_inventory (
+    hospital_id TEXT NOT NULL REFERENCES public.hospitals(id) ON DELETE RESTRICT,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    potency TEXT NOT NULL,
+    formulation TEXT NOT NULL,
+    price_inr NUMERIC(10,2) NOT NULL CHECK (price_inr >= 0),
+    category TEXT NOT NULL,
+    stock_qty INTEGER NOT NULL CHECK (stock_qty >= 0),
+    reorder_qty INTEGER NOT NULL CHECK (reorder_qty >= 0),
+    supplier TEXT NOT NULL,
+    last_restocked DATE,
+    expiry_date DATE,
+    batch_number TEXT NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (hospital_id, id)
+);
+
+ALTER TABLE public.partner_inventory ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.partner_inventory FROM anon, authenticated, PUBLIC;
+GRANT ALL ON TABLE public.partner_inventory TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.auth_token_revocations (
+    token_hash TEXT PRIMARY KEY,
+    revocation_type TEXT NOT NULL CHECK (revocation_type IN ('token', 'session')),
+    expires_at BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    CHECK ((revocation_type = 'token' AND expires_at IS NOT NULL)
+        OR (revocation_type = 'session' AND expires_at IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_auth_token_revocations_expiry
+    ON public.auth_token_revocations (expires_at) WHERE expires_at IS NOT NULL;
+ALTER TABLE public.auth_token_revocations ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.auth_token_revocations FROM anon, authenticated, PUBLIC;
+GRANT SELECT, INSERT ON TABLE public.auth_token_revocations TO service_role;
+
 -- ==============================================================================
 -- 12. Row-Level Security (RLS) Policies
 -- ==============================================================================
@@ -392,6 +429,8 @@ GRANT SELECT ON public.mobile_patient_view TO anon, authenticated;
 GRANT SELECT ON public.hospitals TO anon, authenticated;
 GRANT SELECT ON public.doctors TO anon, authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+REVOKE ALL ON TABLE public.auth_token_revocations FROM service_role;
+GRANT SELECT, INSERT ON TABLE public.auth_token_revocations TO service_role;
 REVOKE ALL ON TABLE public.patient_feedback FROM anon, authenticated, PUBLIC;
 REVOKE ALL ON TABLE public.tenant_roles, public.tenant_memberships, public.tenant_invitations
     FROM anon, authenticated, PUBLIC;

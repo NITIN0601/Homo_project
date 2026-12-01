@@ -177,7 +177,9 @@ export const VisitSummaryPage: React.FC = () => {
         icon: "💳",
         badge: pendingInvoices.length > 0 ? (
           <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-stone-950 animate-pulse">
-            {pendingInvoices.length} Due ({formatCurrency(totalPendingINR, tenant.currency, tenant.currencySymbol)})
+            {pendingInvoices.length} Due
+            {pendingInvoices.every((invoice) => (invoice.currency || tenant.currency) === tenant.currency) &&
+              ` (${formatCurrency(totalPendingINR, tenant.currency, tenant.currencySymbol)})`}
           </span>
         ) : processingInvoices.length > 0 ? (
           <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-sky-400 text-stone-950 animate-pulse">
@@ -203,7 +205,7 @@ export const VisitSummaryPage: React.FC = () => {
       });
     }
     return list;
-  }, [tenant.features, activePortalTab, visits, pendingInvoices, processingInvoices, paidInvoices, totalPendingINR]);
+  }, [tenant.features, tenant.currency, tenant.currencySymbol, activePortalTab, visits, pendingInvoices, processingInvoices, paidInvoices, totalPendingINR]);
 
   // Synchronize active tab if current tab is disabled by admin customization
   useEffect(() => {
@@ -245,7 +247,7 @@ export const VisitSummaryPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6" style={{ animation: "fadeInUp 0.4s ease both" }}>
+    <div className="space-y-6">
       {/* Top Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-white rounded-3xl p-6 card-shadow border border-stone-100">
         <div>

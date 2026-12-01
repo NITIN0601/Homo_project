@@ -85,6 +85,7 @@ export interface HospitalContact {
 }
 
 export interface HospitalFeatures {
+  enableAIGovernance?: boolean;
   enableECommerce: boolean;        // Dispensary / medicine cart & courier shipping
   enableVoiceStudio: boolean;      // AI voice consultation transcription
   enablePrescriptionScan: boolean; // OCR prescription upload & auto-fill
@@ -104,6 +105,7 @@ export interface HospitalFeatures {
   allowDoctorCustomBio?: boolean;        // Super admin allows doctor custom bio to appear on patient pages
   allowDoctorSpecialties?: boolean;      // Super admin allows doctor specialties to display to patients
   allowDoctorDirectContact?: boolean;    // Super admin allows doctor direct phone/email to display to patients
+  allowInvoiceCurrencyOverride?: boolean;
 }
 
 export interface AdminCustomizationPolicy {
@@ -167,9 +169,8 @@ export interface HospitalDeploymentConfig {
 }
 
 export interface HospitalLLMConfig {
-  provider?: "gemini" | "openai" | "anthropic" | "groq";
+  provider?: "gemini" | "openai" | "anthropic" | "groq" | "ollama";
   modelId?: string;
-  apiKey?: string;
   endpointUrl?: string;
 }
 
@@ -231,7 +232,9 @@ export interface HospitalTenantConfig {
   hours?: HospitalHoursConfig;     // Operating hours, session windows & Sunday consultation policy
   currency?: string;               // Local billing currency: "INR" | "USD" | "GBP" | "AED" | "EUR" | "CAD" | "AUD" | "SGD"
   currencySymbol?: string;         // Local currency display symbol: "₹" | "$" | "£" | "AED" | "€" | "C$" | "A$" | "S$"
+  currencyOverride?: string | null;
   locale?: string;                 // Local hospital locale e.g. "en-IN", "en-US"
+  holidayCalendar?: { countryId: string | null; languageCode: string } | null;
   contact: HospitalContact;
   branding: HospitalBranding;
   features: HospitalFeatures;

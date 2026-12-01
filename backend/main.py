@@ -10,6 +10,8 @@ Features:
   • 100+ Concurrent User Concurrency Isolation
 """
 
+import asyncio
+import json
 import logging
 import traceback
 import uuid
@@ -266,9 +268,6 @@ async def admin_alerts_endpoint(
 @system_router.get("/admin/alerts/stream", summary="Real-time Server-Sent Events stream for admin alerts")
 async def stream_admin_alerts_endpoint(user: dict = Depends(require_admin_role)):
     """Streams new administrative alerts in real-time using Server-Sent Events (SSE)."""
-    import asyncio
-    import json
-
     async def event_generator():
         last_count = 0
         while True:

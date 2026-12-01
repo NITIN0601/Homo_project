@@ -123,7 +123,7 @@ export class RootErrorBoundary extends Component<
                 </span>
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-xs text-stone-400 font-medium">Session Preserved</span>
+                <span className="text-xs text-stone-400 font-medium">Recovery options</span>
                 <button
                   type="button"
                   onClick={this.handleGoHome}
@@ -145,8 +145,8 @@ export class RootErrorBoundary extends Component<
                 We're having trouble loading this section
               </h1>
               <p className="text-sm text-stone-600 leading-relaxed">
-                A temporary display glitch occurred while rendering. Your clinical records, cart,
-                and session details remain completely safe and preserved.
+                A display error occurred. Save any work you can before refreshing; unsaved changes
+                may be lost.
               </p>
             </div>
 

@@ -9,7 +9,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
 from core.config import settings
+from core.security import require_admin_hospital_scope
 from services.hospital_service import get_hospital, save_hospital
 
 logger = logging.getLogger("social_media_service")
@@ -66,7 +68,10 @@ def get_default_social_config(hospital_name: str = "Healthcare Facility", phone:
 
 def get_hospital_social_config(hospital_id: str | None) -> dict[str, Any]:
     """Retrieves the hospital's dedicated social media configuration, initializing defaults if absent."""
-    hospital = get_hospital(hospital_id)
+    return _social_config_for_hospital(get_hospital(hospital_id))
+
+
+def _social_config_for_hospital(hospital: dict[str, Any]) -> dict[str, Any]:
     social = hospital.get("socialMedia")
     if not social or not isinstance(social, dict):
         h_name = hospital.get("name", settings.HOSPITAL_NAME)
@@ -120,8 +125,6 @@ async def send_hospital_whatsapp_message(
     # Live Meta Graph API dispatch when hospital has configured credentials
     if api_token and phone_number_id and not api_token.startswith("EAAB_test"):
         try:
-            import httpx
-
             url = f"https://graph.facebook.com/v18.0/{phone_number_id}/messages"
             headers = {
                 "Authorization": f"Bearer {api_token}",
@@ -184,17 +187,21 @@ async def send_hospital_whatsapp_message(
 
 
 async def send_hospital_instagram_dm(
-    hospital_id: str | None,
+    hospital_id: str,
     recipient_id: str,
     message_text: str,
+    *,
+    user: dict[str, Any],
 ) -> dict[str, Any]:
     """
     Dispatches or schedules an Instagram direct notification via Instagram Graph API
     using the specific hospital's Instagram Business Account credentials.
     """
+    require_admin_hospital_scope(user, hospital_id)
     hospital = get_hospital(hospital_id)
+    require_admin_hospital_scope(user, hospital.get("id"))
     h_name = hospital.get("name", settings.HOSPITAL_NAME)
-    social = get_hospital_social_config(hospital_id)
+    social = _social_config_for_hospital(hospital)
     ig_config = social.get("instagram", {})
 
     access_token = ig_config.get("accessToken")
@@ -202,8 +209,6 @@ async def send_hospital_instagram_dm(
 
     if access_token and account_id:
         try:
-            import httpx
-
             url = f"https://graph.facebook.com/v18.0/{account_id}/messages"
             headers = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
             payload = {

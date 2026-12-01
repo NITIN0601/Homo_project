@@ -3,34 +3,35 @@ import type { DynamicHoliday } from "../api/holidayService";
 import { MONTHS } from "../model/calendarTypes";
 import { formatDateWithWeekday } from "../../../shared/utils/format";
 import { isDatePastHospitalTime } from "../../../core/timezone";
+import { USE_MOCK_DATA } from "../../../core/config";
 
 interface CalendarHolidaysBannerProps {
-  monthFestivals: DynamicHoliday[];
+  monthHolidays: DynamicHoliday[];
   viewMonth: number;
   viewYear: number;
   isSyncingHolidays: boolean;
   syncFeedbackMsg: string | null;
   isLoadingHolidays: boolean;
+  holidayError: string | null;
   onSyncHolidays: () => void;
 }
 
 export const CalendarHolidaysBanner: React.FC<CalendarHolidaysBannerProps> = ({
-  monthFestivals,
+  monthHolidays,
   viewMonth,
   viewYear,
   isSyncingHolidays,
   syncFeedbackMsg,
   isLoadingHolidays,
+  holidayError,
   onSyncHolidays,
 }) => {
-  if (monthFestivals.length === 0) return null;
-
   return (
     <div className="mx-5 my-2.5 p-3 rounded-xl bg-orange-50/80 border border-orange-200/90 text-xs animate-fadeIn">
       <div className="flex items-center justify-between gap-1 mb-1.5 flex-wrap">
         <div className="flex items-center gap-1.5 font-black text-orange-950">
-          <span className="text-sm">🪔</span>
-          <span>Indian Calendar Festivals &amp; Holidays ({MONTHS[viewMonth]} {viewYear})</span>
+          <span className="text-sm">🗓️</span>
+          <span>Public Holidays ({MONTHS[viewMonth]} {viewYear})</span>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
@@ -40,7 +41,7 @@ export const CalendarHolidaysBanner: React.FC<CalendarHolidaysBannerProps> = ({
             title="Sync Google Calendar Holidays into local storage"
             className="text-[10px] font-bold text-emerald-800 bg-emerald-100 hover:bg-emerald-200 px-2 py-0.5 rounded-full border border-emerald-300 flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
           >
-            <span>{isSyncingHolidays ? "🔄 Syncing..." : "🔄 1st Jan Sync"}</span>
+            <span>{isSyncingHolidays ? "🔄 Syncing..." : "🔄 Sync holidays"}</span>
           </button>
           {syncFeedbackMsg && (
             <span className="text-[10px] font-bold text-emerald-700 animate-fadeIn">
@@ -49,15 +50,16 @@ export const CalendarHolidaysBanner: React.FC<CalendarHolidaysBannerProps> = ({
           )}
           <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1">
             <span className={`w-1.5 h-1.5 rounded-full ${isLoadingHolidays ? "bg-amber-500 animate-ping" : "bg-emerald-500 animate-pulse"}`} />
-            <span>{isLoadingHolidays ? "Syncing..." : "Google Calendar Feed"}</span>
+            <span>{isLoadingHolidays ? "Loading..." : holidayError ? "Unavailable" : USE_MOCK_DATA ? "Demo sample" : "Holiday feed"}</span>
           </span>
           <span className="text-[10px] font-semibold text-orange-800 bg-orange-100/90 px-2 py-0.5 rounded-full border border-orange-200">
-            {monthFestivals.length} {monthFestivals.length === 1 ? "Festival" : "Festivals"}
+            {monthHolidays.length} {monthHolidays.length === 1 ? "Holiday" : "Holidays"}
           </span>
         </div>
+        {holidayError && <p className="text-rose-700 font-semibold" role="status">{holidayError}</p>}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
-        {monthFestivals.map((f) => {
+        {monthHolidays.map((f) => {
           const isPast = isDatePastHospitalTime(f.date);
           return (
             <div

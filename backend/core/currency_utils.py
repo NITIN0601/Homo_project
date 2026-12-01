@@ -1,78 +1,122 @@
-"""
-Unified Multi-Tenant Location Currency Utility.
-Infers local billing currency and symbol based on hospital/doctor location country.
-"""
+"""Offline country and currency metadata, sourced from Babel's CLDR data."""
 
-SUPPORTED_CURRENCIES: list[dict[str, str]] = [
-    {"code": "INR", "symbol": "₹", "name": "Indian Rupee (INR)", "locale": "en_IN"},
-    {"code": "USD", "symbol": "$", "name": "US Dollar (USD)", "locale": "en_US"},
-    {"code": "GBP", "symbol": "£", "name": "British Pound (GBP)", "locale": "en_GB"},
-    {"code": "AED", "symbol": "AED", "name": "UAE Dirham (AED)", "locale": "en_AE"},
-    {"code": "EUR", "symbol": "€", "name": "Euro (EUR)", "locale": "de_DE"},
-    {"code": "SGD", "symbol": "S$", "name": "Singapore Dollar (SGD)", "locale": "en_SG"},
-    {"code": "AUD", "symbol": "A$", "name": "Australian Dollar (AUD)", "locale": "en_AU"},
-    {"code": "CAD", "symbol": "C$", "name": "Canadian Dollar (CAD)", "locale": "en_CA"},
-    {"code": "JPY", "symbol": "¥", "name": "Japanese Yen (JPY)", "locale": "ja_JP"},
-]
+from datetime import date
+from functools import lru_cache
+from typing import TypedDict
+
+from babel import Locale
+from babel.core import get_global
+from babel.numbers import get_currency_name, get_currency_precision, get_currency_symbol, get_territory_currencies
+
+_ENGLISH = Locale.parse("en_US")
+_COUNTRY_ALIASES = {
+    "bharat": "IN",
+    "usa": "US",
+    "u.s.": "US",
+    "u.s.a.": "US",
+    "united states of america": "US",
+    "uk": "GB",
+    "great britain": "GB",
+    "england": "GB",
+    "scotland": "GB",
+    "wales": "GB",
+    "uae": "AE",
+}
+
+class CurrencyInfo(TypedDict):
+    code: str
+    symbol: str
+    name: str
+    locale: str
+    fractionDigits: int
 
 
-def infer_currency_from_country(country: str | None = None) -> dict[str, str]:
-    """
-    Infers the billing currency code and symbol based on facility / doctor country.
-    """
-    c = (country or "").strip().lower()
+@lru_cache(maxsize=1)
+def country_codes() -> dict[str, str]:
+    return {
+        **{
+            alias.casefold(): targets[0]
+            for alias, targets in get_global("territory_aliases").items()
+            if len(targets) == 1 and len(targets[0]) == 2 and targets[0] in _ENGLISH.territories
+        },
+        **{name.casefold(): code for code, name in _ENGLISH.territories.items() if len(code) == 2 and code.isalpha()},
+        **_COUNTRY_ALIASES,
+    }
 
-    if not c or c in ["india", "bharat", "in"]:
-        return {"code": "INR", "symbol": "₹", "name": "Indian Rupee (INR)", "locale": "en_IN"}
 
-    if c in ["united states", "usa", "us", "u.s.", "u.s.a.", "united states of america"]:
-        return {"code": "USD", "symbol": "$", "name": "US Dollar (USD)", "locale": "en_US"}
+def resolve_country_code(country: str | None) -> str | None:
+    value = (country or "").strip()
+    if not value:
+        return None
+    code = value.upper()
+    if len(code) == 2 and code in _ENGLISH.territories:
+        return code
+    return country_codes().get(value.casefold())
 
-    if c in ["united kingdom", "uk", "great britain", "gb", "england", "scotland", "wales"]:
-        return {"code": "GBP", "symbol": "£", "name": "British Pound (GBP)", "locale": "en_GB"}
 
-    if c in ["united arab emirates", "uae", "ae", "dubai", "abu dhabi", "qatar", "saudi arabia"]:
-        return {"code": "AED", "symbol": "AED", "name": "UAE Dirham (AED)", "locale": "en_AE"}
+def active_currencies() -> frozenset[str]:
+    return _active_currencies_on(date.today())
 
-    if c in ["singapore", "sg"]:
-        return {"code": "SGD", "symbol": "S$", "name": "Singapore Dollar (SGD)", "locale": "en_SG"}
 
-    if c in ["australia", "au"]:
-        return {"code": "AUD", "symbol": "A$", "name": "Australian Dollar (AUD)", "locale": "en_AU"}
+@lru_cache(maxsize=2)
+def _active_currencies_on(day: date) -> frozenset[str]:
+    return frozenset(
+        currency
+        for code in _ENGLISH.territories
+        if len(code) == 2 and code.isalpha()
+        for currency in get_territory_currencies(code, start_date=day, end_date=day)
+    )
 
-    if c in ["canada", "ca"]:
-        return {"code": "CAD", "symbol": "C$", "name": "Canadian Dollar (CAD)", "locale": "en_CA"}
 
-    if c in [
-        "germany",
-        "france",
-        "spain",
-        "italy",
-        "netherlands",
-        "ireland",
-        "belgium",
-        "austria",
-        "portugal",
-        "greece",
-        "finland",
-        "europe",
-        "eu",
-        "de",
-        "fr",
-        "es",
-        "it",
-        "nl",
-        "ie",
-        "be",
-        "at",
-        "pt",
-    ]:
-        return {"code": "EUR", "symbol": "€", "name": "Euro (EUR)", "locale": "de_DE"}
+def get_currency_info(code: str) -> CurrencyInfo:
+    return _currency_info_on(code, date.today())
 
-    if c in ["japan", "jp"]:
-        return {"code": "JPY", "symbol": "¥", "name": "Japanese Yen (JPY)", "locale": "ja_JP"}
 
-    return {"code": "INR", "symbol": "₹", "name": "Indian Rupee (INR)", "locale": "en_IN"}
+def _currency_info_on(code: str, day: date) -> CurrencyInfo:
+    currency = code.strip().upper()
+    if currency not in _active_currencies_on(day):
+        raise ValueError("Select a supported current currency.")
+    return {
+        "code": currency,
+        "symbol": get_currency_symbol(currency, locale="en_US"),
+        "name": get_currency_name(currency, locale="en_US"),
+        "locale": "en-US",
+        "fractionDigits": get_currency_precision(currency),
+    }
+
+
+def infer_currency_from_country(country: str | None = None) -> CurrencyInfo | None:
+    code = resolve_country_code(country)
+    day = date.today()
+    currencies = get_territory_currencies(code, start_date=day, end_date=day) if code else []
+    return _currency_info_on(currencies[0], day) if len(currencies) == 1 else None
+
+
+def resolve_facility_currency(country: str | None, override: str | None) -> CurrencyInfo:
+    if override:
+        return get_currency_info(override)
+    currency = infer_currency_from_country(country)
+    if currency is None:
+        raise ValueError("Select a currency override for an unknown country or a country with multiple currencies.")
+    return currency
+
+
+def currency_catalog() -> dict:
+    return _currency_catalog_on(date.today())
+
+
+@lru_cache(maxsize=2)
+def _currency_catalog_on(day: date) -> dict:
+    countries = [
+        {"code": code, "name": name, "currencies": get_territory_currencies(code, start_date=day, end_date=day)}
+        for code, name in _ENGLISH.territories.items()
+        if len(code) == 2 and code.isalpha()
+    ]
+    return {
+        "countries": sorted(countries, key=lambda country: country["name"]),
+        "currencies": [_currency_info_on(code, day) for code in sorted(_active_currencies_on(day))],
+        "aliases": country_codes(),
+    }
 
 
 def format_currency(amount: float, currency_code: str = "INR", currency_symbol: str = "₹") -> str:

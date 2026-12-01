@@ -1,12 +1,6 @@
-"""
-Dynamic Calendar & Indian Holidays Service
-Integrates with Google Calendar Public Holidays in India feed:
-en.indian#holiday@group.v.calendar.google.com
+"""Fetch and cache the configured Google public-holiday calendar."""
 
-Persists holidays locally to backend/data/holidays_{year}.json so the system
-fetches once per year (e.g. on 1st Jan) and serves instantly from disk storage.
-"""
-
+import asyncio
 import json
 import logging
 import re
@@ -14,190 +8,123 @@ import time
 from pathlib import Path
 from typing import Any
 
+from holiday_utils import (
+    build_google_holidays_feed,
+    build_holiday_cache_filename,
+    build_holiday_entry,
+    clean_ics_text,
+)
+from services.data_store import save_json
+
 try:
     import httpx
 
     HAS_HTTPX = True
+    NETWORK_ERRORS = (OSError, httpx.HTTPError)
 except ImportError:
     HAS_HTTPX = False
     import urllib.request
+    NETWORK_ERRORS = (OSError,)
 
 logger = logging.getLogger("calendar_service")
-
-# Google Calendar Public Feed for Holidays in India
-GOOGLE_CALENDAR_ID = "en.indian#holiday@group.v.calendar.google.com"
-GOOGLE_HOLIDAYS_ICS_URL = (
-    "https://calendar.google.com/calendar/ical/en.indian%23holiday%40group.v.calendar.google.com/public/basic.ics"
-)
 
 # Persistent storage directory
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
-# In-memory cache for fast lookups
-_HOLIDAYS_CACHE: dict[int, list[dict[str, Any]]] = {}
-_CACHE_TIMESTAMP: dict[int, float] = {}
 CACHE_TTL_SECONDS = 86400  # 24 hours
 
 
-def get_holiday_file_path(year: int) -> Path:
-    """Return persistent local JSON file path for a given year."""
+def get_holiday_file_path(year: int, country_id: str, language_code: str) -> Path:
+    """Return the cache file path for the configured holiday calendar and year."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    return DATA_DIR / f"holidays_{year}.json"
+    filename = build_holiday_cache_filename(
+        year,
+        country_id,
+        language_code,
+    )
+    return DATA_DIR / filename
 
 
-def load_holidays_from_disk(year: int) -> list[dict[str, Any]] | None:
-    """Load cached holidays for a year from local disk storage."""
-    file_path = get_holiday_file_path(year)
-    if file_path.is_file():
+def load_holidays_from_disk(year: int, country_id: str, language_code: str) -> list[dict[str, Any]] | None:
+    """Load cached holidays for a year and configured calendar from local JSON storage."""
+    file_paths = [get_holiday_file_path(year, country_id, language_code)]
+    calendar_id, _ = build_google_holidays_feed(country_id, language_code)
+    if country_id == "indian" and language_code == "en":
+        file_paths.append(DATA_DIR / f"holidays_{year}.json")
+
+    for file_path in file_paths:
         try:
+            if not file_path.is_file() or time.time() - file_path.stat().st_mtime >= CACHE_TTL_SECONDS:
+                continue
             with open(file_path, encoding="utf-8") as f:
                 data = json.load(f)
-                if isinstance(data, list) and len(data) > 0:
+                if (
+                    isinstance(data, list)
+                    and data
+                    and all(isinstance(item, dict) and item.get("calendar_id") == calendar_id for item in data)
+                ):
                     logger.debug("Loaded %d holidays from disk: %s", len(data), file_path)
                     return data
-        except Exception as err:
+        except (OSError, json.JSONDecodeError) as err:
             logger.warning("Failed to read holidays from %s: %s", file_path, err)
     return None
 
 
-def save_holidays_to_disk(year: int, holidays: list[dict[str, Any]]) -> None:
+def save_holidays_to_disk(year: int, country_id: str, language_code: str, holidays: list[dict[str, Any]]) -> None:
     """Persist structured holidays for a year to local disk storage."""
-    file_path = get_holiday_file_path(year)
-    try:
-        with open(file_path, "w", encoding="utf-8") as f:
-            json.dump(holidays, f, indent=2, ensure_ascii=False)
-        logger.info("Successfully persisted %d holidays to disk: %s", len(holidays), file_path)
-    except Exception as err:
-        logger.warning("Failed to write holidays to %s: %s", file_path, err)
+    file_path = get_holiday_file_path(year, country_id, language_code)
+    save_json(file_path, holidays)
+    logger.info("Successfully persisted %d holidays to disk: %s", len(holidays), file_path)
 
 
-# ─── Standardized Cultural Emoji Dictionary for Indian Festivals & Holidays ───
-HOLIDAY_EMOJI_DICT: dict[str, str] = {
-    # Harvest & Winter
-    "bhogi": "🔥",
-    "lohri": "🔥",
-    "makar sankranti": "🪁",
-    "pongal": "🪁",
-    "sankranti": "🪁",
-    "vasant panchami": "🛐",
-    "basant panchami": "🛐",
-    # National & Gazetted
-    "republic day": "🇮🇳",
-    "independence day": "🇮🇳",
-    "gandhi jayanti": "🕊️",
-    "ambedkar": "📜",
-    # Hindu Festivals & Observances
-    "maha shivaratri": "🥛",
-    "shivaratri": "🥛",
-    "holika dahan": "🔥",
-    "chhoti holi": "🔥",
-    "holi": "🎨",
-    "ugadi": "🌿",
-    "gudi padwa": "🌿",
-    "rama navami": "👑",
-    "ram navami": "👑",
-    "buddha purnima": "🪷",
-    "jagannath": "🛕",
-    "ratha yatra": "🛕",
-    "raksha bandhan": "👫",
-    "rakhi": "👫",
-    "krishna janmashtami": "👑",
-    "janmashtami": "👑",
-    "ganesh chaturthi": "🐘",
-    "vinayaka": "🐘",
-    "maha navami": "🔱",
-    "durga puja": "🔱",
-    "dussehra": "🏹",
-    "dasara": "🏹",
-    "vijayadashami": "🏹",
-    "karwa chauth": "🌕",
-    "naraka chaturdashi": "🪔",
-    "diwali": "🪔",
-    "deepavali": "🪔",
-    "govardhan": "👫",
-    "bhai dooj": "👫",
-    "chhath puja": "☀️",
-    "chhath": "☀️",
-    # Islamic Holidays
-    "eid al-fitr": "🌙",
-    "ramadan": "🌙",
-    "eid al-adha": "🐑",
-    "bakrid": "🐑",
-    "muharram": "🛐",
-    "ashura": "🛐",
-    "milad un-nabi": "🕌",
-    "id-e-milad": "🕌",
-    # Christian Holidays
-    "good friday": "✝️",
-    "easter": "🥚",
-    "christmas": "🎄",
-    # Sikh Holidays
-    "guru nanak": "🪯",
-    # State Holidays
-    "rajyotsava": "💛",
-}
-
-
-def _map_emoji_for_holiday(name: str) -> str:
-    """Map contextual emoji based on Indian festival/holiday name dictionary."""
-    name_lower = name.lower()
-    for keyword, emoji in HOLIDAY_EMOJI_DICT.items():
-        if keyword in name_lower:
-            return emoji
-    return "✨"
-
-
-def _clean_ics_text(text: str) -> str:
-    """Unescape ICS multi-line wrapping and escaped commas/semicolons."""
-    unfolded = re.sub(r"\r?\n[ \t]", "", text)
-    unfolded = unfolded.replace(r"\,", ",").replace(r"\;", ";").replace(r"\n", " ").strip()
-    return unfolded
-
-
-async def fetch_google_calendar_indian_holidays(year: int, force_refresh: bool = False) -> list[dict[str, Any]]:
+async def fetch_google_calendar_holidays(
+    year: int, country_id: str, language_code: str, force_refresh: bool = False
+) -> list[dict[str, Any]]:
     """
-    Fetch and parse Indian Holidays feed for a specific year.
-    1. Reads from local persistent disk storage (holidays_{year}.json) if present.
+    Fetch and parse the configured public-holiday feed for a specific year.
+    1. Reads from local persistent disk storage if present.
     2. If missing or force_refresh is requested (e.g. 1st Jan yearly sync),
        fetches live from Google Calendar public iCal feed, parses, and saves to disk.
     """
-    now = time.time()
-
-    # Step 1: Return from memory cache if active and not forced
-    if not force_refresh and year in _HOLIDAYS_CACHE and (now - _CACHE_TIMESTAMP.get(year, 0)) < CACHE_TTL_SECONDS:
-        return _HOLIDAYS_CACHE[year]
-
-    # Step 2: Try loading persistent JSON from disk (avoids network completely)
+    country_id = country_id.strip().lower()
+    language_code = language_code.strip().lower()
+    calendar_id, feed_url = build_google_holidays_feed(country_id, language_code)
     if not force_refresh:
-        disk_holidays = load_holidays_from_disk(year)
+        disk_holidays = await asyncio.to_thread(load_holidays_from_disk, year, country_id, language_code)
         if disk_holidays:
-            _HOLIDAYS_CACHE[year] = disk_holidays
-            _CACHE_TIMESTAMP[year] = now
             return disk_holidays
 
-    logger.info("Fetching Google Calendar Indian Holidays feed for year %d (force_refresh=%s)", year, force_refresh)
+    logger.info(
+        "Fetching configured Google public-holiday feed for year %d (force_refresh=%s)",
+        year,
+        force_refresh,
+    )
 
     ics_content = ""
     try:
         if HAS_HTTPX:
             async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                resp = await client.get(GOOGLE_HOLIDAYS_ICS_URL, headers={"User-Agent": "EHR-AppointmentEngine/1.0"})
+                resp = await client.get(
+                    feed_url,
+                    headers={"User-Agent": "EHR-AppointmentEngine/1.0"},
+                )
                 resp.raise_for_status()
                 ics_content = resp.text
         else:
-            req = urllib.request.Request(GOOGLE_HOLIDAYS_ICS_URL, headers={"User-Agent": "EHR-AppointmentEngine/1.0"})
-            with urllib.request.urlopen(req, timeout=10.0) as resp:
-                ics_content = resp.read().decode("utf-8", errors="ignore")
-    except Exception as exc:
-        logger.warning("Failed to fetch live ICS from Google Calendar: %s. Using disk or cached if available.", exc)
-        disk_holidays = load_holidays_from_disk(year)
-        if disk_holidays:
-            _HOLIDAYS_CACHE[year] = disk_holidays
-            _CACHE_TIMESTAMP[year] = now
-            return disk_holidays
-        if year in _HOLIDAYS_CACHE:
-            return _HOLIDAYS_CACHE[year]
-        return []
+            def fetch_with_urllib() -> str:
+                req = urllib.request.Request(
+                    feed_url,
+                    headers={"User-Agent": "EHR-AppointmentEngine/1.0"},
+                )
+                with urllib.request.urlopen(req, timeout=10.0) as resp:
+                    return resp.read().decode("utf-8", errors="ignore")
+
+            ics_content = await asyncio.to_thread(fetch_with_urllib)
+    except NETWORK_ERRORS as exc:
+        logger.warning("Failed to fetch live ICS from Google Calendar: %s", exc)
+        if force_refresh:
+            raise RuntimeError("Unable to refresh the public holiday feed.") from exc
+        raise RuntimeError("The public holiday feed is unavailable and no fresh cached data exists.") from exc
 
     # Parse VEVENT blocks
     vevents = re.findall(r"BEGIN:VEVENT.*?END:VEVENT", ics_content, re.DOTALL)
@@ -215,36 +142,27 @@ async def fetch_google_calendar_indian_holidays(year: int, force_refresh: bool =
         event_year = int(raw_date[:4])
         event_month = int(raw_date[4:6])
         event_day = int(raw_date[6:8])
-        ymd = f"{event_year:04d}-{event_month:02d}-{event_day:02d}"
 
-        name = _clean_ics_text(summary_match.group(1))
-        desc = _clean_ics_text(desc_match.group(1)) if desc_match else "Observance in India"
-
-        # Determine type
-        name_lower = name.lower()
-        if any(k in name_lower for k in ["republic day", "independence day", "gandhi jayanti"]):
-            hol_type = "national"
-        elif "rajyotsava" in name_lower:
-            hol_type = "state"
-        else:
-            hol_type = "festival"
-
-        entry = {
-            "date": ymd,
-            "year": event_year,
-            "month": event_month,
-            "day": event_day,
-            "name": name,
-            "type": hol_type,
-            "description": desc,
-            "emoji": _map_emoji_for_holiday(name),
-            "source": "google_calendar_feed",
-            "calendar_id": GOOGLE_CALENDAR_ID,
-        }
+        name = clean_ics_text(summary_match.group(1))
+        desc = clean_ics_text(desc_match.group(1)) if desc_match else "Public holiday"
+        entry = build_holiday_entry(
+            event_year,
+            event_month,
+            event_day,
+            name,
+            desc,
+            calendar_id,
+            country_id,
+            language_code,
+        )
 
         holidays_by_year.setdefault(event_year, []).append(entry)
 
+    if year not in holidays_by_year:
+        raise RuntimeError(f"No public holidays were found in the feed for {year}.")
+
     # Sort each year's events chronologically, eliminate duplicates, and save to disk
+    requested_holidays: list[dict[str, Any]] = []
     for yr, hols in holidays_by_year.items():
         seen = set()
         deduped = []
@@ -253,12 +171,11 @@ async def fetch_google_calendar_indian_holidays(year: int, force_refresh: bool =
             if key not in seen:
                 seen.add(key)
                 deduped.append(h)
-        _HOLIDAYS_CACHE[yr] = deduped
-        _CACHE_TIMESTAMP[yr] = now
-        # Persist to local JSON file
-        save_holidays_to_disk(yr, deduped)
+        await asyncio.to_thread(save_holidays_to_disk, yr, country_id, language_code, deduped)
+        if yr == year:
+            requested_holidays = deduped
 
-    return _HOLIDAYS_CACHE.get(year, [])
+    return requested_holidays
 
 
 def filter_holidays_by_month(holidays: list[dict[str, Any]], month_1_indexed: int) -> list[dict[str, Any]]:

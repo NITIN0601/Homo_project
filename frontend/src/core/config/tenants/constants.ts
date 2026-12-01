@@ -59,6 +59,7 @@ export const DEFAULT_NEW_TENANT_FEATURES: HospitalFeatures = {
   allowDoctorCustomBio: true,
   allowDoctorSpecialties: true,
   allowDoctorDirectContact: true,
+  allowInvoiceCurrencyOverride: false,
 };
 
 export interface FeatureDefinition {
@@ -94,6 +95,13 @@ export const HOSPITAL_FEATURES: readonly FeatureDefinition[] = [
 ] as const;
 
 export const DOCTOR_PORTAL_FEATURES: readonly FeatureDefinition[] = [
+  {
+    key: "allowInvoiceCurrencyOverride",
+    label: "Invoice currency override",
+    description: "Allow delegated doctors to select a currency and confirm the manually entered invoice amount.",
+    icon: "💱",
+    category: "doctor",
+  },
   {
     key: "enableVoiceStudio",
     label: "AI VoiceStudio Clinical Scribe",

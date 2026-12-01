@@ -3,7 +3,6 @@ export * from "./AppointmentSlotPicker";
 export * from "./AttendingDoctorCard";
 export { BlockDateForm } from "../modals/BlockDateModal";
 export * from "./BlockedDateList";
-export * from "./BlockedDateRoster";
 export * from "./CalendarActiveSelectionBanner";
 export * from "./CalendarDoctorOooBanner";
 export * from "./CalendarGrid";

@@ -18,6 +18,22 @@ beforeEach(() => {
 afterEach(() => tokenStorage.clearToken());
 
 describe("session revocation", () => {
+  it("keeps authenticated profiles out of persistent browser storage", async () => {
+    const profile = {
+      id: "patient", name: "Synthetic Patient", initials: "SP", email: "patient@example.test", role: "patient",
+      savedUpiId: "private-payment-value",
+    };
+    api.fetch.mockResolvedValue({ status: "success", token: "test-token", profile });
+    await authService.login(profile.email, "password");
+    expect(tokenStorage.getToken()).toBe("test-token");
+    expect(localStorage.getItem(STORAGE_KEYS.AUTH_PROFILE)).toBeNull();
+  });
+
+  it("rejects malformed session responses instead of restoring a role", async () => {
+    api.fetch.mockResolvedValue({ profile: { id: "patient", role: "super_admin" } });
+    await expect(authService.getSession()).rejects.toThrow("invalid session identity");
+  });
+
   it("requests server revocation and clears local credentials immediately", async () => {
     api.fetch.mockResolvedValue({ status: "success" });
     tokenStorage.setToken("test-token");

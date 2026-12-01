@@ -27,7 +27,8 @@ export const NavBar: React.FC<{ isPlatformLanding?: boolean }> = ({ isPlatformLa
 
   const avatarRef = useRef<HTMLButtonElement>(null);
   const isSuperAdmin = authUser?.role === "super_admin" || activePage === "super-admin-dashboard";
-  const isAdminPage = activePage === "admin-dashboard" || (authUser?.role === "admin" && !isSuperAdmin);
+  const isStaff = authUser?.role === "staff";
+  const isAdminPage = !isStaff && (activePage === "admin-dashboard" || (authUser?.role === "admin" && !isSuperAdmin));
   const hospitalTime = useMemo(() => getHospitalTimeInfo(), []);
 
   const adminStats = useMemo<AdminNavStats>(() => {
@@ -56,6 +57,7 @@ export const NavBar: React.FC<{ isPlatformLanding?: boolean }> = ({ isPlatformLa
     if (adminTab === "appointments" || adminTab === "calendar") return "appointments";
     if (adminTab === "inventory" || adminTab === "dispatches") return "supplies";
     if (adminTab === "patients" || adminTab === "billing") return "patients";
+    if (adminTab === "team") return "team";
     return "dashboard";
   }, [adminTab]);
 
@@ -68,17 +70,18 @@ export const NavBar: React.FC<{ isPlatformLanding?: boolean }> = ({ isPlatformLa
 
   const handleBrandClick = () => {
     if (isSuperAdmin) navigateTo("super-admin-dashboard");
-    else if (isAdminPage) navigateTo("admin-dashboard");
+    else if (isAdminPage || isStaff) navigateTo("admin-dashboard");
     else navigateTo("home");
   };
 
   return (
     <header
+      id="app-navigation"
       className="sticky top-0 z-[60] bg-white border-b border-stone-200"
       style={{ boxShadow: THEME_SHADOWS.NAV_DROPSHADOW }}
       role="banner"
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center min-h-[60px] gap-x-4 gap-y-2">
+      <div className="max-w-7xl mx-auto pl-4 pr-16 sm:pl-6 sm:pr-20 py-2 flex flex-wrap items-center min-h-[60px] gap-x-4 gap-y-2">
         {/* Brand */}
         <NavBrand hospital={hospital} onBrandClick={handleBrandClick} isPlatformDashboard={activePage === "super-admin-dashboard"} isPlatformLanding={isPlatformLanding} />
 
@@ -96,7 +99,15 @@ export const NavBar: React.FC<{ isPlatformLanding?: boolean }> = ({ isPlatformLa
         />
       </div>
 
-      {!isAdminPage && (isSuperAdmin || !isPlatformLanding) && (
+      {isStaff && (
+        <nav className="hidden md:block border-t border-stone-200 px-6 py-2" aria-label="Staff navigation">
+          <button type="button" className="text-sm font-bold text-emerald-900" onClick={() => handleAdminNav("inventory")}>
+            Staff Workspace
+          </button>
+        </nav>
+      )}
+
+      {!isStaff && !isAdminPage && (isSuperAdmin || !isPlatformLanding) && (
         <div className="hidden md:block border-t border-stone-200 bg-white">
           <nav className="max-w-7xl mx-auto px-4 sm:px-6 py-1 flex flex-wrap items-center justify-center gap-1.5" aria-label="Main navigation">
             {isSuperAdmin ? (

@@ -3,7 +3,7 @@ import type { StepProps } from "../model/onboardTypes";
 
 interface DoctorCredentialsStepProps extends StepProps {
   activeTimezoneDetails: { timeZone: string; label: string; offset: string };
-  detectedCurrency: { code: string; symbol: string; name: string };
+  detectedCurrency: { code: string; symbol: string; name: string } | null;
 }
 
 export const DoctorCredentialsStep: React.FC<DoctorCredentialsStepProps> = ({
@@ -97,12 +97,13 @@ export const DoctorCredentialsStep: React.FC<DoctorCredentialsStepProps> = ({
         </div>
         <div>
           <label className="text-[10px] font-bold text-stone-600 uppercase">
-            Consultation Fee ({detectedCurrency.code} {detectedCurrency.symbol})
+            Consultation Fee ({detectedCurrency ? `${detectedCurrency.code} ${detectedCurrency.symbol}` : "select currency"})
           </label>
           <input
             type="number"
-            min={0}
-            step={50}
+            min={0.01}
+            max={10_000_000}
+            step="any"
             value={form.doctorFee}
             onChange={(e) => updateField("doctorFee", Number(e.target.value) || 0)}
             className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2 text-xs bg-white outline-none font-bold text-indigo-900"

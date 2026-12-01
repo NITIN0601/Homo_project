@@ -3,19 +3,24 @@ Hospital & Doctor Metadata Route Handlers.
 Enables multi-tenant hospital resolution, doctor roster queries, and branding retrieval.
 """
 
+import json
 from datetime import datetime, timezone
 
 from core.config import settings
+from core.currency_utils import currency_catalog, resolve_facility_currency
 from core.google_review_links import validate_google_review_url
+from core.llm_config import HospitalLLMSchema, validate_llm_configuration
 from core.security import require_admin_role, require_super_admin_role
 from core.tenant_domains import normalize_tenant_domain, validate_tenant_host_availability
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from holiday_utils import normalize_holiday_calendar
 from schemas.hospital import (
     AdminCustomizationPolicyRequest,
-    DevModeToggleRequest,
+    DoctorAvailabilitySchema,
     DoctorCreateRequest,
     HospitalCreateRequest,
     HospitalFeaturesUpdateRequest,
+    HolidayCalendarSchema,
     HospitalOnboardRequest,
 )
 from services.doctor_service import (
@@ -24,7 +29,9 @@ from services.doctor_service import (
     get_doctor,
     list_doctors,
     save_doctor,
+    validate_doctor_hospital_assignment,
 )
+from services.ai_governance import ai_governance_enabled
 from services.hospital_service import (
     create_hospital,
     delete_hospital,
@@ -36,9 +43,23 @@ from services.hospital_service import (
     update_hospital_customization,
 )
 from services.onboarding_service import onboard
+from services.scheduling_service import validate_doctor_schedule
 from services.social_media_service import public_social_config
 
 router = APIRouter(tags=["Hospital & Doctor Multi-Tenancy"])
+
+
+async def validate_llm_request(request: Request, user: dict = Depends(require_super_admin_role)) -> None:
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return
+    if isinstance(payload, dict):
+        try:
+            validate_llm_configuration(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 
 CUSTOMIZATION_SECTIONS = {
     "hospital": {"name", "shortName", "facilityType", "tagline", "contact", "legal"},
@@ -51,12 +72,14 @@ CUSTOMIZABLE_FEATURES = {
     "displayDoctorDetails", "enablePatientMedicalRecords", "enableBillingHistory",
     "enableFollowupFeedback", "enableAgastyaBot", "enablePatientProfileEdit",
     "allowDoctorCustomBio", "allowDoctorSpecialties", "allowDoctorDirectContact",
+    "allowInvoiceCurrencyOverride",
 }
+SUPER_ADMIN_ONLY_FEATURES = {"enableAIGovernance"}
 
 PUBLIC_FIELDS = {
     "hospital": {
         "id", "slug", "isActive", "domain", "subdomains", "name", "facilityType", "shortName",
-        "tagline", "specialties", "currency", "currencySymbol", "locale", "updatedAt",
+        "tagline", "specialties", "currency", "currencySymbol", "currencyOverride", "locale", "updatedAt",
     },
     "contact": {"phone", "phoneDisplay", "email", "emergencyPhone", "mapsUrl", "googlePlaceId", "googleReviewUrl"},
     "address": {"street", "city", "state", "pincode", "country"},
@@ -107,6 +130,7 @@ def _public_doctor(value: object) -> dict:
 
 def _public_hospital(hospital: dict) -> dict:
     result = _public_fields(hospital, "hospital")
+    result["holidayCalendar"] = normalize_holiday_calendar(hospital.get("holidayCalendar"))
     for section in ("branding", "hours", "legal", "adminCustomization"):
         if isinstance(hospital.get(section), dict):
             result[section] = _public_fields(hospital[section], section)
@@ -154,6 +178,11 @@ def _require_hospital_scope(user: dict, hospital_id: str) -> None:
 def _validate_customization_policy(policy: AdminCustomizationPolicyRequest) -> None:
     if set(policy.sections) - CUSTOMIZATION_SECTIONS.keys() or set(policy.features) - CUSTOMIZABLE_FEATURES:
         raise HTTPException(status_code=422, detail="Unknown customization section or feature.")
+
+
+@router.get("/currency-options", summary="List country and currency metadata")
+def list_currency_options():
+    return currency_catalog()
 
 
 @router.put("/super-admin/hospitals/{hospital_id}/customization-policy")
@@ -207,6 +236,14 @@ async def unified_onboard_endpoint(
         _validate_customization_policy(policy)
         payload["admin_customization"] = policy.model_dump()
 
+    if target == "hospital":
+        try:
+            payload["holidayCalendar"] = HolidayCalendarSchema.model_validate(
+                payload.get("holidayCalendar") if payload.get("holidayCalendar") is not None else {}
+            ).model_dump()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid holiday calendar configuration.") from exc
+
     try:
         return await onboard(target, payload, actor_email=user.get("email", "admin"))
     except ValueError as ve:
@@ -217,6 +254,7 @@ async def unified_onboard_endpoint(
 async def onboard_hospital_endpoint(
     req: HospitalOnboardRequest,
     user: dict = Depends(require_super_admin_role),
+    _llm_config: None = Depends(validate_llm_request),
 ):
     """
     Super Admin Onboarding Master Flow:
@@ -241,7 +279,7 @@ async def update_hospital_features_endpoint(
     Dynamically toggles functionalities what doctor can view and what patient can view.
     """
     hospital = _exact_hospital(hospital_id)
-    if set(req.features) - CUSTOMIZABLE_FEATURES:
+    if set(req.features) - CUSTOMIZABLE_FEATURES - SUPER_ADMIN_ONLY_FEATURES:
         raise HTTPException(status_code=422, detail="Unknown feature.")
     if req.adminCustomization is not None:
         _validate_customization_policy(req.adminCustomization)
@@ -266,6 +304,15 @@ async def update_hospital_details_endpoint(
 ):
     """Platform Super Admin: Updates hospital branding, contact, doctor, or configuration."""
     hospital = _exact_hospital(hospital_id)
+    try:
+        validate_llm_configuration(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if payload.get("holidayCalendar") is not None:
+        try:
+            payload["holidayCalendar"] = HolidayCalendarSchema.model_validate(payload["holidayCalendar"]).model_dump()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid holiday calendar configuration.") from exc
     contact_updates = payload.get("contact")
     if isinstance(contact_updates, dict) and "googleReviewUrl" in contact_updates:
         try:
@@ -288,6 +335,29 @@ async def update_hospital_details_endpoint(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         payload["domain"] = domain
 
+    if "currencyOverride" in payload or (
+        "currencyOverride" in hospital and isinstance(contact_updates, dict) and "address" in contact_updates
+    ):
+        override = payload.get("currencyOverride", hospital.get("currencyOverride"))
+        if override is not None and not isinstance(override, str):
+            raise HTTPException(status_code=422, detail="Invalid currency override.")
+        override = override.strip().upper() if override else None
+        existing_address = hospital.get("contact", {}).get("address", {})
+        address = {**existing_address, **((contact_updates or {}).get("address") or {})}
+        try:
+            currency = resolve_facility_currency(address.get("country"), override)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        payload.update(currency=currency["code"], currencySymbol=currency["symbol"], currencyOverride=override)
+    elif any(key in payload and payload[key] != hospital.get(key) for key in ("currency", "currencySymbol")):
+        raise HTTPException(status_code=422, detail="Change the currency using currencyOverride.")
+
+    if isinstance(contact_updates, dict) and isinstance(contact_updates.get("address"), dict):
+        contact_updates["address"] = {
+            **hospital.get("contact", {}).get("address", {}),
+            **contact_updates["address"],
+        }
+
     for k, v in payload.items():
         if k in ("id", "hospitalId", "hospital_id"):
             raise HTTPException(status_code=422, detail="Doctor identity and hospital assignment cannot be changed here.")
@@ -303,6 +373,72 @@ async def update_hospital_details_endpoint(
         "message": f"Hospital '{hospital.get('name')}' updated successfully.",
         "hospital": _public_hospital(hospital),
     }
+
+
+@router.get("/hospitals/{hospital_id}/ai-governance")
+async def get_ai_governance(hospital_id: str, response: Response, user: dict = Depends(require_admin_role)):
+    _require_hospital_scope(user, hospital_id)
+    response.headers["Cache-Control"] = "no-store"
+    return _ai_governance_response(_exact_hospital(hospital_id))
+
+
+def _ai_governance_response(hospital: dict) -> dict:
+    if not ai_governance_enabled(hospital):
+        return {
+            "enabled": False, "llmConfig": None, "configurationEditable": False,
+            "usageAvailable": False, "liveProvidersAvailable": False,
+        }
+    config = hospital.get("llmConfig", {})
+    if not isinstance(config, dict):
+        raise HTTPException(status_code=500, detail="Stored AI configuration is invalid.")
+    try:
+        public_config = HospitalLLMSchema.model_validate({
+            key: value for key, value in config.items() if key in {"provider", "modelId"}
+        }).model_dump(include={"provider", "modelId"})
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="Stored AI configuration is invalid.") from exc
+    return {
+        "enabled": True, "llmConfig": public_config, "configurationEditable": settings.USE_MOCK_DATA,
+        "usageAvailable": False, "liveProvidersAvailable": False,
+    }
+
+
+@router.put("/hospitals/{hospital_id}/ai-governance")
+async def update_ai_governance(
+    hospital_id: str, request: Request, response: Response, user: dict = Depends(require_admin_role),
+):
+    _require_hospital_scope(user, hospital_id)
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid AI governance request.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid AI governance request.")
+    hospital = _exact_hospital(hospital_id)
+    if not ai_governance_enabled(hospital):
+        raise HTTPException(status_code=403, detail="AI features are not enabled for this partner.")
+    if not settings.USE_MOCK_DATA:
+        raise HTTPException(status_code=503, detail="AI settings updates are available only in synthetic mode.")
+    if set(payload) != {"llmConfig"}:
+        raise HTTPException(status_code=400, detail="Invalid AI governance request.")
+    if not isinstance(payload["llmConfig"], dict) or set(payload["llmConfig"]) - {"provider", "modelId"}:
+        raise HTTPException(status_code=400, detail="Invalid AI governance request.")
+    try:
+        config = validate_llm_configuration(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if config is None:
+        raise HTTPException(status_code=400, detail="AI configuration is required.")
+    existing = hospital.get("llmConfig", {})
+    if not isinstance(existing, dict):
+        raise HTTPException(status_code=500, detail="Stored AI configuration is invalid.")
+    save_hospital({
+        "id": hospital["id"],
+        "llmConfig": {**existing, **config.model_dump(exclude_unset=True)},
+        "updatedAt": datetime.now(timezone.utc).isoformat(),
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return _ai_governance_response(_exact_hospital(hospital_id))
 
 
 @router.put(
@@ -328,13 +464,15 @@ async def update_doctor_endpoint(
         if "doctor" not in hospital.get("adminCustomization", {}).get("sections", []):
             raise HTTPException(status_code=403, detail="Doctor customization is not delegated.")
 
-    for k, v in payload.items():
-        if k != "id":
-            doc[k] = v
+    try:
+        if "id" in payload:
+            raise ValueError("Doctor identity cannot be changed here.")
+        validate_doctor_hospital_assignment(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    doc.update(payload)
     doc["updatedAt"] = datetime.now(timezone.utc).isoformat()
     try:
-        from schemas.hospital import DoctorAvailabilitySchema
-        from services.scheduling_service import validate_doctor_schedule
         availability = DoctorAvailabilitySchema.model_validate(doc.get("availability") or {}).model_dump()
         validate_doctor_schedule(_exact_hospital(doc["hospitalId"]), availability)
         doc["availability"] = availability
@@ -421,6 +559,15 @@ async def update_hospital_customization_endpoint(
         permitted = set().union(*(CUSTOMIZATION_SECTIONS.get(section, set()) for section in sections))
         if set(payload) - permitted:
             raise HTTPException(status_code=403, detail="Customization section is not delegated.")
+    if isinstance(payload.get("doctor"), dict):
+        try:
+            validate_doctor_hospital_assignment(payload["doctor"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        validate_llm_configuration(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         updated = update_hospital_customization(hospital_id, payload)
         return {
@@ -436,6 +583,7 @@ async def update_hospital_customization_endpoint(
 async def create_hospital_endpoint(
     req: HospitalCreateRequest,
     user: dict = Depends(require_super_admin_role),
+    _llm_config: None = Depends(validate_llm_request),
 ):
     """Platform Super Admin: Registers a new hospital tenant with branding and features."""
     try:
@@ -454,29 +602,12 @@ async def create_doctor_endpoint(
     _require_hospital_scope(user, req.hospital_id)
     hospital = _exact_hospital(req.hospital_id)
     try:
-        from services.scheduling_service import validate_doctor_schedule
         data = req.model_dump()
         validate_doctor_schedule(hospital, data["availability"])
         new_doc = create_doctor(data)
         return {"status": "created", "doctor": new_doc}
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
-
-
-@router.post("/platform/toggle-dev-mode", summary="Toggle Mock Data vs Real Database (Super Admin only)")
-async def toggle_dev_mode_endpoint(
-    req: DevModeToggleRequest,
-    user: dict = Depends(require_super_admin_role),
-):
-    """Platform Super Admin: Dynamically switches backend between Mock Dev Mode and Real DB."""
-    if settings.IS_PRODUCTION:
-        raise HTTPException(status_code=403, detail="Mock mode cannot be changed in production.")
-    settings.USE_MOCK_DATA = req.use_mock_data
-    return {
-        "status": "updated",
-        "use_mock_data": settings.USE_MOCK_DATA,
-        "mode": "Developer Mock Mode" if settings.USE_MOCK_DATA else "Production Database Mode",
-    }
 
 
 @router.get("/hospitals", summary="List all active hospital tenants")
@@ -558,10 +689,12 @@ async def update_hospital_features(
     """Admin-only: Atomically updates feature flags and persists to hospital tenant config."""
     hospital = _exact_hospital(hospital_id)
     _require_customization_scope(user, hospital)
-    if set(features) - CUSTOMIZABLE_FEATURES:
+    if set(features) - CUSTOMIZABLE_FEATURES - SUPER_ADMIN_ONLY_FEATURES:
         raise HTTPException(status_code=422, detail="Unknown feature.")
     limits = hospital.get("featureLimits") or dict(hospital.get("features") or {})
     if user.get("role") != "super_admin":
+        if set(features) & SUPER_ADMIN_ONLY_FEATURES:
+            raise HTTPException(status_code=403, detail="Only a super administrator can enable AI governance.")
         delegated = set(hospital.get("adminCustomization", {}).get("features", []))
         if set(features) - delegated:
             raise HTTPException(status_code=403, detail="Feature is not delegated.")

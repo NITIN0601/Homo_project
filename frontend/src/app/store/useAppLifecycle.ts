@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Dispatch } from "react";
-import type { AppAction, AppState, BookedAppointment } from "@core/types";
+import type { AppAction, AppState } from "@core/types";
 import { STORAGE_KEYS, USE_MOCK_DATA } from "../../core/config";
 import { api } from "@app/api/apiServiceFacade";
+import { ApiError, apiFetch } from "../../core/api/client/httpClient";
 import { getSelectedTenantId } from "../../core/tenancy/identity/tenantResolver";
+import { tokenStorage } from "../../core/security/tokenStorage";
 import {
   parseRouteFromLocation,
   syncUrlWithState,
@@ -60,72 +62,80 @@ export function useAppDataSync(
       }
     };
 
-    window.addEventListener("storage", onStorage);
-
     if (USE_MOCK_DATA) {
+      window.addEventListener("storage", onStorage);
       return () => window.removeEventListener("storage", onStorage);
     }
 
     let active = true;
     let pollTimer: number | null = null;
+    let generation = 0;
+    let controller: AbortController | null = null;
 
     const syncFromServer = async () => {
       if (document.hidden) return;
+      if (getCurrentState().authUser?.role === "staff") return;
+      controller?.abort();
+      controller = new AbortController();
+      const signal = controller.signal;
+      const requestGeneration = ++generation;
+      const tenantId = getSelectedTenantId();
+      const token = tokenStorage.getToken();
+      const isCurrent = () => active && generation === requestGeneration &&
+        tenantId === getSelectedTenantId() && token === tokenStorage.getToken();
 
       try {
         const currentUser = getCurrentState().authUser;
         const hospitalId = currentUser?.role === "admin"
           ? currentUser.hospital_id
-          : getSelectedTenantId();
-        const dates = await api.calendar.getBlockedDates(hospitalId);
-        if (active && Array.isArray(dates)) {
+          : tenantId;
+        const dates = await api.calendar.getBlockedDates(hospitalId, signal);
+        if (isCurrent() && Array.isArray(dates)) {
           const current = JSON.stringify(getCurrentState().blockedDates);
           if (current !== JSON.stringify(dates)) {
             dispatch({ type: "SET_BLOCKED_DATES", payload: dates });
           }
         }
       } catch (error) {
-        console.error("Calendar synchronization failed.", error);
+        if (isCurrent()) console.error("Calendar synchronization failed.", error);
       }
 
+      if (!isCurrent()) return;
       try {
-        const appointments = await api.appointments.getAll();
-        if (active && Array.isArray(appointments)) {
-          const signature = (items: BookedAppointment[]) => items
-            .map((appointment) => `${appointment.id}_${appointment.status}_${appointment.doctorId}_${appointment.date}_${appointment.time}`)
-            .sort()
-            .join("|");
-          if (signature(getCurrentState().appointments) !== signature(appointments)) {
+        const appointments = await api.appointments.getAll(signal);
+        if (isCurrent() && Array.isArray(appointments)) {
+          if (JSON.stringify(getCurrentState().appointments) !== JSON.stringify(appointments)) {
             dispatch({ type: "SET_APPOINTMENTS", payload: appointments });
           }
         }
       } catch (error) {
-        console.error("Appointment synchronization failed.", error);
+        if (isCurrent()) console.error("Appointment synchronization failed.", error);
       }
 
+      if (!isCurrent()) return;
       try {
-        const response = await fetch("/api/consultation-invoices");
-        if (response.ok && active) {
-          const invoices = await response.json();
-          if (Array.isArray(invoices) && JSON.stringify(getCurrentState().consultationInvoices) !== JSON.stringify(invoices)) {
-            dispatch({ type: "SET_CONSULTATION_INVOICES", payload: invoices });
-          }
+        const invoices = await apiFetch<AppState["consultationInvoices"]>("/consultation-invoices", { signal });
+        if (isCurrent() && Array.isArray(invoices) && JSON.stringify(getCurrentState().consultationInvoices) !== JSON.stringify(invoices)) {
+          dispatch({ type: "SET_CONSULTATION_INVOICES", payload: invoices });
         }
-      } catch {}
+      } catch (error) {
+        if (isCurrent()) console.error("Invoice synchronization failed.", error);
+      }
 
+      if (!isCurrent()) return;
       try {
-        const response = await fetch("/api/visit-summaries");
-        if (response.ok && active) {
-          const summaries = await response.json();
-          if (
-            summaries &&
-            typeof summaries === "object" &&
-            JSON.stringify(getCurrentState().visitSummaries) !== JSON.stringify(summaries)
-          ) {
-            dispatch({ type: "SET_VISIT_SUMMARIES", payload: summaries });
-          }
+        const summaries = await apiFetch<AppState["visitSummaries"]>("/visit-summaries", { signal });
+        if (
+          isCurrent() &&
+          summaries &&
+          typeof summaries === "object" &&
+          JSON.stringify(getCurrentState().visitSummaries) !== JSON.stringify(summaries)
+        ) {
+          dispatch({ type: "SET_VISIT_SUMMARIES", payload: summaries });
         }
-      } catch {}
+      } catch (error) {
+        if (isCurrent()) console.error("Visit summary synchronization failed.", error);
+      }
     };
 
     void syncFromServer();
@@ -147,48 +157,77 @@ export function useAppDataSync(
       }
     };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("hospital_tenant_switched", onFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
-
-    let eventSource: EventSource | null = null;
-    if ("EventSource" in window) {
-      try {
-        eventSource = new EventSource("/api/events/stream");
-        eventSource.onmessage = (event) => {
-          try {
-            const payload = JSON.parse(event.data);
-            if (payload?.type === "APPOINTMENT_UPDATED") {
-              void syncFromServer();
-            }
-          } catch {}
-        };
-      } catch (error) {
-        console.error("Could not start appointment event synchronization.", error);
-      }
-    }
 
     return () => {
       active = false;
-      window.removeEventListener("storage", onStorage);
+      controller?.abort();
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("hospital_tenant_switched", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (pollTimer !== null) window.clearTimeout(pollTimer);
-      eventSource?.close();
     };
-  }, [dispatch, enabled]);
+  }, [dispatch, enabled, state.authUser]);
 }
 
-export function useAppSessionSync(dispatch: Dispatch<AppAction>): void {
+export function useAppSessionSync(dispatch: Dispatch<AppAction>, onRevocationFailure: () => void): boolean {
+  const [restoringSession, setRestoringSession] = useState(
+    () => !USE_MOCK_DATA && Boolean(tokenStorage.getToken()),
+  );
   useEffect(() => {
+    let active = true;
+    const requests = new Set<AbortController>();
+    const restoreSession = async (initial = false) => {
+      const token = tokenStorage.getToken();
+      let controller: AbortController | undefined;
+      let timeout: number | undefined;
+      try {
+        if (!token) return;
+        if (sessionStorage.getItem(STORAGE_KEYS.EXPLICIT_LOGOUT) === "true") return;
+        controller = new AbortController();
+        requests.add(controller);
+        timeout = window.setTimeout(() => controller?.abort(), 10000);
+        const profile = await api.auth.getSession(controller.signal);
+        if (active && tokenStorage.getToken() === token) {
+          dispatch({ type: "RESTORE_SESSION", payload: profile });
+        }
+      } catch (error) {
+        if (!active || tokenStorage.getToken() !== token) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          tokenStorage.clearToken();
+          dispatch({ type: "LOGOUT" });
+        } else {
+          console.error("Could not verify the current session.", error);
+        }
+      } finally {
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        if (controller) requests.delete(controller);
+        if (active && initial) setRestoringSession(false);
+      }
+    };
+
+    if (!USE_MOCK_DATA) {
+      try {
+        localStorage.removeItem(STORAGE_KEYS.AUTH_PROFILE);
+      } catch (error) {
+        console.error("Could not remove the legacy stored profile.", error);
+      }
+      void restoreSession(true);
+    }
+
     const resetClinicalState = () => dispatch({ type: "RESET_CLINICAL_STATE" });
     window.addEventListener("hospital_tenant_switched", resetClinicalState);
 
     const unsubscribe = subscribeToSessionEvents((message: SessionSyncMessage) => {
       if (message.type === "AUTH_LOGOUT") {
-        void api.auth.logout().catch(() => {
-          console.error("Could not revoke the server session; local session was cleared.");
-        });
+        void api.auth.logout().catch(onRevocationFailure);
         dispatch({ type: "LOGOUT" });
       } else if (message.type === "AUTH_LOGIN") {
+        if (!USE_MOCK_DATA) {
+          void restoreSession();
+          return;
+        }
         try {
           const storedProfile = localStorage.getItem(STORAGE_KEYS.AUTH_PROFILE);
           if (storedProfile) {
@@ -201,10 +240,13 @@ export function useAppSessionSync(dispatch: Dispatch<AppAction>): void {
     });
 
     return () => {
+      active = false;
+      requests.forEach((request) => request.abort());
       window.removeEventListener("hospital_tenant_switched", resetClinicalState);
       unsubscribe();
     };
-  }, [dispatch]);
+  }, [dispatch, onRevocationFailure]);
+  return restoringSession;
 }
 
 export function useAppRouteSync(state: AppState, dispatch: Dispatch<AppAction>): void {

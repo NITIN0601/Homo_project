@@ -5,6 +5,7 @@ import { INVENTORY as INV_CONFIG } from "../../../core/config";
 
 interface DispensaryInventoryTabProps {
   inventory: InventoryItem[];
+  readOnly?: boolean;
   requisitionBatch: BatchOrderItem[];
   onToggleAddToBatch: (item: InventoryItem, qty?: number) => void;
   onUpdateBatchQuantity: (itemId: string, qty: number) => void;
@@ -17,6 +18,7 @@ interface DispensaryInventoryTabProps {
 
 export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
   inventory,
+  readOnly = false,
   requisitionBatch,
   onToggleAddToBatch,
   onUpdateBatchQuantity,
@@ -30,8 +32,8 @@ export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
 
   const lowStockItems = useMemo(
-    () => inventory.filter((i) => i.stockQty <= INV_CONFIG.LOW_STOCK_THRESHOLD),
-    [inventory]
+    () => inventory.filter((i) => i.stockQty <= (readOnly ? i.reorderQty : INV_CONFIG.LOW_STOCK_THRESHOLD)),
+    [inventory, readOnly]
   );
 
   const totalBatchUnits = useMemo(
@@ -59,7 +61,7 @@ export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
   return (
     <div className="space-y-6 animate-fadeIn">
       {/* Active Batch Tray Notification (When multiple items selected) */}
-      {requisitionBatch.length > 0 && (
+      {!readOnly && requisitionBatch.length > 0 && (
         <div className="bg-gradient-to-r from-emerald-900 to-stone-900 text-white p-4 rounded-3xl card-shadow border border-emerald-500/50 flex flex-wrap items-center justify-between gap-3 animate-fadeIn">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 flex items-center justify-center text-xl font-bold">
@@ -101,7 +103,9 @@ export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
           <div>
             <div className="flex items-center gap-2.5">
               <h2 className="font-extrabold text-stone-800 text-sm">📦 Medicine Pharmacy Inventory</h2>
-              {lowStockItems.length > 0 ? (
+              {inventory.length === 0 ? (
+                <span className="text-stone-600 text-[10px] font-bold">No inventory items</span>
+              ) : lowStockItems.length > 0 ? (
                 <span className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                   ⚠️ {lowStockItems.length} Low Stock Alert
                 </span>
@@ -112,11 +116,12 @@ export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
               )}
             </div>
             <p className="text-stone-500 text-xs mt-0.5">
-              Select multiple remedies to dispatch in <strong>1 single unified WhatsApp/Email/SMS message</strong>
+              {readOnly ? "Partner inventory is read-only. Stock updates and ordering are not configured." :
+                <>Select multiple remedies to dispatch in <strong>1 single unified WhatsApp/Email/SMS message</strong></>}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {!readOnly && <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={onOpenExcelModal}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-white border border-stone-300 text-stone-700 hover:bg-stone-50 hover:border-emerald-600 transition-all cursor-pointer shadow-xs active:scale-95"
@@ -139,7 +144,7 @@ export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
             >
               <span>⚡</span> + Add All Low-Stock to Requisition
             </button>
-          </div>
+          </div>}
         </div>
 
         {/* Search & Category Filter toolbar */}
@@ -180,12 +185,12 @@ export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
                 <th className="py-3 px-4">Current Stock</th>
                 <th className="py-3 px-4">Supplier</th>
                 <th className="py-3 px-4">Batch / Expiry</th>
-                <th className="py-3 px-4 text-right">Multi-Order Action</th>
+                {!readOnly && <th className="py-3 px-4 text-right">Multi-Order Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 text-xs">
               {filteredInventory.map((item) => {
-                const isLow = item.stockQty <= INV_CONFIG.LOW_STOCK_THRESHOLD;
+                const isLow = item.stockQty <= (readOnly ? item.reorderQty : INV_CONFIG.LOW_STOCK_THRESHOLD);
                 const batchEntry = requisitionBatch.find((b) => b.item.id === item.id);
                 const isInBatch = !!batchEntry;
 
@@ -227,7 +232,7 @@ export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
                       <span className="font-mono">{item.batchNumber}</span>
                       <span className="block text-[10px] text-stone-400">Exp: {item.expiryDate}</span>
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    {!readOnly && <td className="py-3 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <div className="inline-flex items-center gap-1 bg-stone-50 border border-stone-200 rounded-xl p-1 shadow-2xs">
                           <button
@@ -295,7 +300,7 @@ export const DispensaryInventoryTab: React.FC<DispensaryInventoryTabProps> = ({
                           {isInBatch ? "✓ In Batch" : "+ Select"}
                         </button>
                       </div>
-                    </td>
+                    </td>}
                   </tr>
                 );
               })}

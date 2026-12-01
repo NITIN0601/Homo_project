@@ -6,9 +6,11 @@ from unittest.mock import AsyncMock, patch
 from core.security import require_admin_role, require_super_admin_role
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from routes.hospital import router
+from routes.hospital import router, settings
 from services.auth_service import authenticate_user
 from services.doctor_service import create_doctor
+from services.hospital_service import update_hospital_customization
+from services.onboarding_service import _onboard_doctor
 
 
 class TestCustomizationGovernance(unittest.TestCase):
@@ -96,14 +98,16 @@ class TestCustomizationGovernance(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(self.hospital["adminCustomization"]["enabled"])
 
-    def test_mock_mode_cannot_be_enabled_in_production(self):
+    def test_mock_mode_cannot_be_changed_at_runtime(self):
         self.user = {"role": "super_admin"}
-        with patch("routes.hospital.settings.IS_PRODUCTION", True), \
-             patch("routes.hospital.settings.USE_MOCK_DATA", False):
-            response = self.client.post("/platform/toggle-dev-mode", json={"use_mock_data": True})
-            self.assertEqual(response.status_code, 403)
-            from routes.hospital import settings
-            self.assertFalse(settings.USE_MOCK_DATA)
+        for production in (False, True):
+            for initial in (False, True):
+                with self.subTest(production=production, initial=initial), \
+                     patch("routes.hospital.settings.IS_PRODUCTION", production), \
+                     patch("routes.hospital.settings.USE_MOCK_DATA", initial):
+                    response = self.client.post("/platform/toggle-dev-mode", json={"use_mock_data": not initial})
+                    self.assertEqual(response.status_code, 404)
+                    self.assertEqual(settings.USE_MOCK_DATA, initial)
 
     def test_feature_and_policy_update_is_atomic_and_preserves_unchanged_features(self):
         self.user = {"role": "super_admin"}
@@ -195,8 +199,6 @@ class TestCustomizationGovernance(unittest.TestCase):
             onboard.assert_not_awaited()
 
     def test_lead_doctor_profile_does_not_create_admin_invitation(self):
-        from services.onboarding_service import _onboard_doctor
-
         with patch("services.onboarding_service.create_doctor", side_effect=lambda record: record), \
              patch("services.onboarding_service.create_user_invite") as invite, \
              patch("services.onboarding_service.record_audit_entry"):
@@ -226,6 +228,68 @@ class TestCustomizationGovernance(unittest.TestCase):
             self.assertEqual(self.client.put("/doctors/doc-a", json={"name": "Updated"}).status_code, 403)
             self.user["hospital_id"] = "clinic-a"
             self.assertEqual(self.client.put("/doctors/not-found", json={"name": "Updated"}).status_code, 404)
+
+    def test_doctor_update_cannot_reassign_identity_or_partner(self):
+        self.hospital["adminCustomization"]["sections"].append("doctor")
+        doctor = {"id": "doc-a", "hospitalId": "clinic-a", "name": "Original"}
+        hospitals = [self.hospital, {"id": "clinic-b"}]
+        with patch("services.doctor_service.get_all_doctors", side_effect=lambda: [copy.deepcopy(doctor)]), \
+             patch("routes.hospital.get_all_hospitals", side_effect=lambda: copy.deepcopy(hospitals)), \
+             patch("routes.hospital.get_hospital", side_effect=lambda hospital_id: {"id": hospital_id}), \
+             patch("routes.hospital.save_doctor") as save:
+            for role, path in (
+                ("admin", "/doctors/doc-a"),
+                ("super_admin", "/super-admin/hospitals/clinic-a/doctors/doc-a"),
+            ):
+                self.user = {"role": role, "hospital_id": "clinic-a"}
+                for field, value in (("id", "doc-b"), ("hospitalId", "clinic-b"), ("hospital_id", "clinic-b")):
+                    with self.subTest(role=role, field=field):
+                        response = self.client.put(path, json={field: value, "name": "Changed"})
+                        self.assertEqual(response.status_code, 422)
+                        save.assert_not_called()
+                        self.assertEqual(doctor["name"], "Original")
+                response = self.client.put(path, json={"name": "Updated"})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(save.call_args.args[0]["hospitalId"], "clinic-a")
+                self.assertEqual(save.call_args.args[0]["name"], "Updated")
+                save.reset_mock()
+
+    def test_customization_cannot_reassign_doctor_to_another_partner(self):
+        self.hospital["adminCustomization"]["sections"].append("doctor")
+        with patch("routes.hospital.update_hospital_customization") as update:
+            for field in ("hospitalId", "hospital_id"):
+                with self.subTest(field=field):
+                    response = self.client.put("/hospitals/clinic-a/customization", json={
+                        "doctor": {"id": "doc-a", field: "clinic-b"},
+                    })
+                    self.assertEqual(response.status_code, 422)
+                    update.assert_not_called()
+
+    def test_customization_service_rejects_doctor_reassignment_before_loading_data(self):
+        with patch("services.hospital_service.get_hospital") as get_hospital, \
+             patch("services.hospital_service.save_hospital") as save_hospital, \
+             patch("services.hospital_service.get_doctor") as get_doctor, \
+             patch("services.hospital_service.save_doctor") as save_doctor:
+            for field in ("hospitalId", "hospital_id"):
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "assignment"):
+                    update_hospital_customization("clinic-a", {"doctor": {"id": "doc-a", field: "clinic-b"}})
+            get_hospital.assert_not_called()
+            save_hospital.assert_not_called()
+            get_doctor.assert_not_called()
+            save_doctor.assert_not_called()
+
+    def test_customization_sync_preserves_doctor_identity(self):
+        hospital = {"id": "clinic-a", "doctor": {"id": "doc-a", "name": "Original"}}
+        doctor = {"id": "doc-a", "licenseId": "license-a", "hospitalId": "clinic-a", "name": "Original"}
+        with patch("services.hospital_service.get_hospital", return_value=hospital), \
+             patch("services.hospital_service.save_hospital", side_effect=lambda record: record), \
+             patch("services.hospital_service.get_doctor", return_value=doctor), \
+             patch("services.hospital_service.save_doctor") as save:
+            updated = update_hospital_customization("clinic-a", {"doctor": {"id": "license-a", "name": "Updated"}})
+            self.assertEqual(save.call_args.args[0]["id"], "doc-a")
+            self.assertEqual(save.call_args.args[0]["hospitalId"], "clinic-a")
+            self.assertEqual(save.call_args.args[0]["name"], "Updated")
+            self.assertEqual(updated["doctor"]["id"], "doc-a")
 
     def test_password_login_includes_only_existing_hospital_assignment(self):
         account = {"id": "admin-1", "name": "Admin", "email": "admin@example.com", "role": "admin", "hash": "x", "salt": "x"}

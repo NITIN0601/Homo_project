@@ -23,6 +23,9 @@ export interface OnboardFormState {
   googleReviewUrl: string;
   googlePlaceId: string;
   country: string;
+  currencyOverride: string;
+  holidayCountryId: string;
+  holidayLanguageCode: string;
   state: string;
   city: string;
   street: string;

@@ -7,6 +7,7 @@ for appointment booking confirmations, post-consultation follow-ups, and patient
 import logging
 from typing import Any
 
+import httpx
 from core.config import settings
 from services.doctor_service import get_doctor
 from services.email_service import send_appointment_confirmation as send_appointment_confirmation
@@ -182,8 +183,6 @@ async def send_visit_followup_and_feedback(
         }
 
     try:
-        import httpx
-
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(RESEND_API_URL, json=payload, headers=headers)
@@ -363,8 +362,6 @@ async def send_user_invite_notification(
             }
         else:
             try:
-                import httpx
-
                 headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
                 async with httpx.AsyncClient(timeout=8.0) as client:
                     resp = await client.post(RESEND_API_URL, json=payload, headers=headers)

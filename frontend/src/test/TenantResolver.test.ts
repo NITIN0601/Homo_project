@@ -37,6 +37,20 @@ describe("Phase 2: Multi-Hospital Tenant Resolution & Isolation", () => {
         .toBe(exactTenant);
     });
 
+    it("resolves www for a configured custom domain without overriding an exact domain", () => {
+      const clinic = {
+        ...DEFAULT_HOSPITAL_TENANT,
+        id: "clinic",
+        slug: "clinic",
+        domain: "clinic.example.com",
+        subdomains: [],
+      };
+      const wwwTenant = { ...clinic, id: "www-clinic", domain: "www.clinic.example.com" };
+      expect(resolveTenantFromConfigs([clinic], { hostname: "WWW.CLINIC.EXAMPLE.COM." })).toBe(clinic);
+      expect(resolveTenantFromConfigs([clinic, wwwTenant], { hostname: "www.clinic.example.com" })).toBe(wwwTenant);
+      expect(resolveTenantFromConfigs([clinic], { hostname: "www.clinic.example.com.attacker.test" })).toBeUndefined();
+    });
+
     it("does not treat a shorter legacy alias as a tenant slug subdomain", () => {
       const aliasTenant = {
         ...DEFAULT_HOSPITAL_TENANT,

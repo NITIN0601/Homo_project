@@ -9,7 +9,7 @@ This directory contains the PostgreSQL schema, migrations, and seed data for the
 ```
 db/
 ├── schema.sql                 # Consolidated local schema definition
-├── migrations/                # Ordered incremental migrations (001–006)
+├── migrations/                # Ordered incremental migrations (001–008)
 ├── seeds/                     # Baseline fixture datasets
 │   └── 001_seed_initial_data.sql # Synthetic/demo fixtures; inspect before use
 └── README.md                  # This documentation
@@ -25,7 +25,8 @@ db/
 | `public.appointments` | Atomic scheduling and calendar reservations | `idx_appointments_slot_unique` (prevents double-booking at DB level) |
 | `public.doctor_blocked_dates` | Doctor leave and clinic holiday schedules | See current schema and migration definitions |
 | `public.consultation_invoices` | Patient billing, UPI transaction tracking, receipts | Indexed on `patient_id` and `status` |
-| `public.inventory` | Remedy catalogue stock levels and reorders | Primary key `id`, tracked `stock_qty` and `reorder_qty` |
+| `public.inventory` | Legacy inventory, not assigned to a partner | Primary key `id`; not used by connected partner inventory reads |
+| `public.partner_inventory` | Separate catalog and stock per partner | Composite primary key `(hospital_id, id)` and hospital foreign key |
 | `public.orders` | Medicine dispensary dispatch and courier tracking | Indexed on customer and order status |
 | `public.clinic_users` | User credentials, salted password hashes, and roles | Unique constraint on `email` |
 | `public.otp_verifications` | Time-expiring OTP authentication tokens | Composite index on `(email, otp_code, expires_at)` |
@@ -36,9 +37,21 @@ db/
 | `public.tenant_roles` | Hospital-scoped role names and permission identifiers | Unique `(hospital_id, role_key)` |
 | `public.tenant_memberships` | User-to-hospital membership and role assignment | Unique `(user_id, hospital_id)`; role must belong to same hospital |
 | `public.tenant_invitations` | Expiring/revocable invitation records with hashed tokens | Role and hospital foreign keys; pending-invitation index |
+| `public.auth_token_revocations` | Hashed token and session revocations for connected authentication | Unique hash; expiration index for individual tokens |
 | `public.patient_feedback` | Private, tenant-scoped patient feedback | Tenant/patient and tenant/submission indexes |
 
 `tenant_roles`, `tenant_memberships`, and `tenant_invitations` are introduced by migration `006_tenant_team_rbac.sql`; the consolidated schema also defines them. The backend team service seeds system role templates and supports role/member/invitation operations. It does not follow that every business route enforces the stored permission list.
+
+Migration `007_partner_inventory.sql` creates the partner-owned inventory table; it does not migrate or assign legacy inventory. Apply it only through the approved deployment workflow after review, then explicitly provision or assign records based on verified ownership. The scoped read is currently read-only; partner inventory writes and legacy-data migration are not implemented. The migration and its RLS/grants have not been tested against a live database.
+
+Migration `008_session_revocation.sql` creates the revocation table needed by connected
+authentication. Apply it to each partner database and verify PostgREST's schema cache,
+service-role access, and cross-worker behavior before enabling connected sessions.
+Missing or inaccessible storage causes protected requests and logout/refresh to fail
+closed. Session-family revocations are retained indefinitely: do not delete them until
+a verified absolute session lifetime and safe cleanup procedure are implemented.
+Expired individual-token entries can be removed only after their expiration and any
+required clock-skew allowance. This migration has not been tested against a live database.
 
 ---
 
@@ -68,6 +81,8 @@ When starting a fresh local Docker stack, inspect `infra/docker-compose.yml` and
 docker compose -f infra/docker-compose.yml up -d db
 ```
 The configured Compose mount controls which initialization files run on a fresh database volume. It does not automatically apply every file in `db/migrations/`, and initialization scripts are not rerun for an existing volume. Verify the exact mount and migration state before relying on database contents.
+
+For isolated local test stacks on one host, use a unique Compose project name, a distinct `FRONTEND_PORT`, and a distinct `POSTGRES_PORT` for each stack; both published ports bind to loopback. `POSTGRES_PORT` defaults to 5432. Compose project names scope the named volumes, but do not by themselves guarantee security isolation. Each stack needs independently managed secrets. The Compose file also mounts synthetic seed data; it is not a production provisioning workflow. Onboarding, migrations on existing volumes, per-partner bootstrap, routing and separate stack creation are not automated or verified.
 
 ### Option 2: Direct PostgreSQL Connection
 ```bash

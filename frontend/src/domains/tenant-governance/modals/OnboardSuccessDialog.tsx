@@ -53,7 +53,7 @@ export const OnboardSuccessDialog: React.FC<OnboardSuccessDialogProps> = ({
               onClose();
             }}
           >
-            Preview Hospital →
+            {USE_MOCK_DATA ? "Preview Hospital" : "Preview Hospital Profile"} →
           </Button>
         </div>
       }
@@ -93,6 +93,7 @@ export const OnboardSuccessDialog: React.FC<OnboardSuccessDialogProps> = ({
           {!USE_MOCK_DATA && (
             <p className="text-[11px] text-amber-700">
               A lead doctor profile was created, but no doctor account or invitation was created.
+              A separate application and database have not been provisioned.
             </p>
           )}
         </div>

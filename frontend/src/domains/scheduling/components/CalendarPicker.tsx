@@ -1,9 +1,10 @@
-import React, { useState, useMemo, useCallback, useEffect } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useScheduling } from "@app/store";
 import { useTenant } from "@core/tenancy";
 import { USE_MOCK_DATA } from "../../../core/config";
+import { apiFetch } from "../../../core/api/client/httpClient";
 import { isDatePastHospitalTime } from "../../../core/timezone";
-import { fetchIndianHolidays, type DynamicHoliday } from "../api/holidayService";
+import { clearHolidayCache, fetchPublicHolidays, type DynamicHoliday } from "../api/holidayService";
 import { CalendarHeader } from "./CalendarHeader";
 import { CalendarGrid } from "./CalendarGrid";
 import { CalendarLegend } from "./CalendarLegend";
@@ -19,6 +20,8 @@ import {
 } from "../model/calendarTypes";
 
 // export type { CalendarPickerProps };
+
+const EMPTY_HOLIDAYS: DynamicHoliday[] = [];
 
 export const CalendarPicker: React.FC<CalendarPickerProps> = ({
   selectedDate = "",
@@ -53,59 +56,68 @@ export const CalendarPicker: React.FC<CalendarPickerProps> = ({
     }
   }, [adminMode, userTzInfo?.todayYMD]);
 
-  // Dynamic Indian holidays fetched from Google Calendar public feed
-  const [dynamicHolidays, setDynamicHolidays] = useState<DynamicHoliday[]>([]);
-  const [loadedHolidayYear, setLoadedHolidayYear] = useState<number | null>(null);
-  const isLoadingHolidays = loadedHolidayYear !== viewYear;
+  const countryId = tenant.holidayCalendar?.countryId;
+  const languageCode = tenant.holidayCalendar?.languageCode;
+  const country = tenant.contact?.address?.country;
+  const holidayKey = JSON.stringify([tenant.id, country, countryId, languageCode, viewYear]);
+  const [holidayState, setHolidayState] = useState<{ key: string; holidays: DynamicHoliday[]; error: string | null } | null>(null);
+  const dynamicHolidays = holidayState?.key === holidayKey ? holidayState.holidays : EMPTY_HOLIDAYS;
+  const holidayError = holidayState?.key === holidayKey ? holidayState.error : null;
+  const isLoadingHolidays = holidayState?.key !== holidayKey;
 
   const [isSyncingHolidays, setIsSyncingHolidays] = useState(false);
-  const [syncFeedbackMsg, setSyncFeedbackMsg] = useState<string | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<{ key: string; message: string } | null>(null);
+  const syncFeedbackMsg = syncFeedback?.key === holidayKey ? syncFeedback.message : null;
+  const holidayRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    let active = true;
-    fetchIndianHolidays(viewYear)
+    const controller = new AbortController();
+    holidayRequest.current = controller;
+    const selectedTenant = { id: tenant.id, country, holidayCalendar: languageCode ? { countryId: countryId ?? null, languageCode } : null };
+    fetchPublicHolidays(selectedTenant, viewYear, controller.signal)
       .then((hols) => {
-        if (active) {
-          setDynamicHolidays(hols);
-          setLoadedHolidayYear(viewYear);
+        if (!controller.signal.aborted) {
+          setHolidayState({ key: holidayKey, holidays: hols, error: null });
         }
       })
-      .catch(() => {
-        if (active) setLoadedHolidayYear(viewYear);
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) setHolidayState({ key: holidayKey, holidays: [], error: err instanceof Error ? err.message : "Unable to load public holidays." });
       });
     return () => {
-      active = false;
+      controller.abort();
+      holidayRequest.current?.abort();
     };
-  }, [viewYear]);
+  }, [tenant.id, country, countryId, languageCode, viewYear, holidayKey]);
 
   const handleSyncHolidays = async () => {
     if (USE_MOCK_DATA) {
-      setSyncFeedbackMsg("Demo calendar uses sample holidays; no external sync is performed.");
+      setSyncFeedback({ key: holidayKey, message: "Demo calendar uses sample holidays; no external sync is performed." });
       return;
     }
+    holidayRequest.current?.abort();
+    const controller = new AbortController();
+    holidayRequest.current = controller;
     setIsSyncingHolidays(true);
+    const selectedTenant = { id: tenant.id, country, holidayCalendar: tenant.holidayCalendar };
     try {
-      const res = await fetch(`/api/calendar/holidays/sync?year=${viewYear}&force=true`, { method: "POST" });
-      if (res.ok) {
-        try {
-          localStorage.removeItem(`ehr_dynamic_holidays_v5_${viewYear}`);
-          localStorage.removeItem(`agastya_dynamic_holidays_v5_${viewYear}`);
-        } catch {}
-        const freshHols = await fetchIndianHolidays(viewYear);
-        setDynamicHolidays(freshHols);
-        setSyncFeedbackMsg(`✓ Updated ${freshHols.length} holidays for ${viewYear}!`);
-      } else {
-        const freshHols = await fetchIndianHolidays(viewYear);
-        setDynamicHolidays(freshHols);
-        setSyncFeedbackMsg(`✓ Loaded ${freshHols.length} holidays for ${viewYear}!`);
+      await apiFetch(`/calendar/holidays/sync?year=${viewYear}`, {
+        method: "POST", headers: { "X-Tenant-ID": tenant.id, "X-Hospital-ID": tenant.id },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      clearHolidayCache(selectedTenant, viewYear);
+      const freshHols = await fetchPublicHolidays(selectedTenant, viewYear, controller.signal);
+      if (controller.signal.aborted) return;
+      setHolidayState({ key: holidayKey, holidays: freshHols, error: null });
+      setSyncFeedback({ key: holidayKey, message: `Updated ${freshHols.length} holidays for ${viewYear}.` });
+    } catch (err: unknown) {
+      if (!controller.signal.aborted) {
+        const message = err instanceof Error ? err.message : "Holiday sync failed.";
+        setHolidayState((previous) => previous?.key === holidayKey ? previous : { key: holidayKey, holidays: [], error: message });
+        setSyncFeedback({ key: holidayKey, message });
       }
-    } catch {
-      const freshHols = await fetchIndianHolidays(viewYear);
-      setDynamicHolidays(freshHols);
-      setSyncFeedbackMsg(`✓ Loaded ${freshHols.length} holidays for ${viewYear}!`);
     } finally {
       setIsSyncingHolidays(false);
-      setTimeout(() => setSyncFeedbackMsg(null), 3000);
     }
   };
 
@@ -146,8 +158,8 @@ export const CalendarPicker: React.FC<CalendarPickerProps> = ({
     return map;
   }, [dynamicHolidays]);
 
-  // Dynamic month-specific Indian Calendar Festivals & National Holidays
-  const monthFestivals = useMemo(() => {
+  // Dynamic month-specific public holidays
+  const monthHolidays = useMemo(() => {
     const prefix = `${viewYear}-${String(viewMonth + 1).padStart(2, "0")}`;
     return dynamicHolidays.filter((h) => h.date.startsWith(prefix));
   }, [viewYear, viewMonth, dynamicHolidays]);
@@ -249,18 +261,20 @@ export const CalendarPicker: React.FC<CalendarPickerProps> = ({
       {adminMode && (
         <>
           <CalendarHolidaysBanner
-            monthFestivals={monthFestivals}
+            monthHolidays={monthHolidays}
             viewMonth={viewMonth}
             viewYear={viewYear}
             isSyncingHolidays={isSyncingHolidays}
             syncFeedbackMsg={syncFeedbackMsg}
             isLoadingHolidays={isLoadingHolidays}
+            holidayError={holidayError}
             onSyncHolidays={handleSyncHolidays}
           />
 
           <CalendarDoctorOooBanner monthBlockedDates={monthBlockedDates} />
         </>
       )}
+      {!adminMode && holidayError && <p className="px-5 pb-4 text-amber-700 text-xs" role="status">{holidayError}</p>}
 
       <CalendarActiveSelectionBanner
         adminMode={adminMode}

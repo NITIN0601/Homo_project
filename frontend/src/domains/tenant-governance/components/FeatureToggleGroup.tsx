@@ -29,7 +29,9 @@ export const FeatureToggleGroup: React.FC<FeatureToggleGroupProps> = ({
   };
 
   const renderFeatureItem = (feat: FeatureDefinition, accentColor: "sky" | "indigo" | "emerald") => {
-    const isChecked = (features as unknown as Record<string, boolean | undefined>)[feat.key as string] !== false;
+    const isChecked = feat.key === "allowInvoiceCurrencyOverride"
+      ? features.allowInvoiceCurrencyOverride === true
+      : features[feat.key] !== false;
     const disabled = readOnly || (editableFeatures !== undefined && !editableFeatures.includes(feat.key));
     const checkboxClass =
       accentColor === "sky"

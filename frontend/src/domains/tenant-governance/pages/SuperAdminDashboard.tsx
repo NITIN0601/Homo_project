@@ -291,9 +291,9 @@ export const SuperAdminDashboard: React.FC = () => {
         city: newTenant.contact.address.city,
         state: newTenant.contact.address.state,
         country: newTenant.contact.address.country,
+        holidayCalendar: newTenant.holidayCalendar,
         pincode: newTenant.contact.address.pincode,
-        currency: newTenant.currency,
-        currency_symbol: newTenant.currencySymbol,
+        currencyOverride: newTenant.currencyOverride,
         timezone: newTenant.hours?.timezone,
         morning_hours: newTenant.hours?.morningDisplay,
         evening_hours: newTenant.hours?.eveningDisplay,
@@ -342,7 +342,9 @@ export const SuperAdminDashboard: React.FC = () => {
       emailDelivery,
     });
 
-    toast.success(`Hospital '${newTenant.name}' onboarding was submitted. Check the invitation delivery status.`);
+    toast.success(USE_MOCK_DATA
+      ? `Hospital '${newTenant.name}' onboarding was submitted. Check the invitation delivery status.`
+      : `Hospital '${newTenant.name}' profile saved. Separate deployment is not provisioned.`);
   };
 
   const existingSlugs = useMemo(() => {
@@ -375,7 +377,7 @@ export const SuperAdminDashboard: React.FC = () => {
           <p className="text-slate-300 text-xs sm:text-sm leading-relaxed">
             Configure hospitals, lead doctor profiles, and available functionalities.
           </p>
-          <div className="text-xs text-indigo-300 font-mono flex items-center gap-2">
+          <div className="text-xs text-indigo-300 font-mono flex flex-wrap items-center gap-2">
             <span>Signed in as:</span>
             <strong className="text-white">{stats.superAdminEmail}</strong>
             <span className="bg-indigo-600/40 text-indigo-100 text-[10px] font-bold px-2 py-0.5 rounded-full">

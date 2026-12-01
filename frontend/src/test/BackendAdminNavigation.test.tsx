@@ -29,4 +29,7 @@ it("does not offer an unscoped tenant switcher to backend-connected admins", () 
   expect(markup).not.toContain("Active Hospital Facility");
   expect(markup).not.toContain("Apollo");
   expect(markup).not.toContain("Agastya");
+  expect(markup).toContain('aria-label="Admin — open profile"');
+  expect(markup).toContain('d="M4 6h16M4 12h16M4 18h16"');
+  expect(markup).not.toContain("Doctor Voice Studio");
 });

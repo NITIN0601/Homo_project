@@ -2,7 +2,6 @@ export * from "./model/billingTypes";
 export * from "./api/billingService";
 export * from "./api/paymentGatewayService";
 export * from "./api/billingMapper";
-export * from "./utils/currency";
 export * from "./components/InvoiceStatusBadge";
 export * from "./components/InvoiceSummaryMetrics";
 export * from "./modals/PostConsultationFeeModal";
